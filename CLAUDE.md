@@ -46,7 +46,7 @@ All `/api/*` calls need `Authorization: Bearer $API_KEY` (from `.env.local`). Ba
    only while the creator never replied. The client's `followUpTemplate` holds one text per step, separated by a line of `---` (step N uses text N; a
    step with no text is skipped). A client with no text of its own gets the 2 standard ones (`DEFAULT_FOLLOWUPS`, so it is ON by default; the second is the final one); the text `none` turns it off for that client. The server queues them by itself (never two within 24h, due ones go first) and cancels them the moment a reply is logged.
    Type it in the existing chat; if the creator has replied there, report `{ok:false,error:"creator replied"}` instead.
-
+ 
 ## Writing messages
 **If the client has a `dmTemplate` (the user's pasted message), never write your own first message.** Queue with `POST /api/outreach
 {creatorId, clientId, useTemplate:true, name}`; the server fills only `{{name}}`/`{{handle}}` and sends it as the IG DM.
