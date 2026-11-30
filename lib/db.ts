@@ -130,6 +130,7 @@ export type LoginAttempt = { _id: string; n: number; resetAt: Date }; // per-IP 
 // Email agent records: one row per conversation (see lib/mail.ts), plus one per finished run.
 export type MailThread = {
   _id?: ObjectId; key: string; mailbox: string; email: string; name?: string; subject: string; category?: string;
+  team?: "bd" | "hr" /* forward_draft rows only: who the forward was drafted for */;
   status: MailStatus; price?: string; note?: string; url?: string; followUps: number; lastFollowUpAt?: Date; createdAt: Date; updatedAt: Date;
 };
 export type MailRun = { _id?: ObjectId; at: Date; ok: boolean; note?: string };

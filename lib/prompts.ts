@@ -223,7 +223,7 @@ This returns the full visible message plus any expanded quoted history in one ca
 Each report is ONE call to the team dashboard, covering only the threads handled since the last report. Use a NEW Chrome tab (not a mailbox tab), navigate it to ${app}/login, and run this with javascript_tool, filling in the real data:
 fetch("/api/mail/threads", { method: "POST", headers: { "Authorization": "Bearer ${k}", "Content-Type": "application/json" }, body: JSON.stringify({ threads: [ ... ], run: { ok: true, note: "..." } }) }).then(r => r.text())
 Each thread you handled (and each older open thread where you sent a follow-up) is one object:
-{ "mailbox": "info" or "editorial", "email": "<the sender's address>", "name": "<sender name, if known>", "subject": "<thread subject>", "category": "<doc category>", "status": "<one of the statuses below>", "price": "<latest price discussed, e.g. $120>", "note": "<one short line>", "url": "<this thread's mail.hostinger.com address from its tab, if you have it>", "followUpSent": true }
+{ "mailbox": "info" or "editorial", "email": "<the sender's address>", "name": "<sender name, if known>", "subject": "<thread subject>", "category": "<doc category>", "status": "<one of the statuses below>", "team": "bd" or "hr" (ONLY on forward_draft rows), "price": "<latest price discussed, e.g. $120>", "note": "<one short line>", "url": "<this thread's mail.hostinger.com address from its tab, if you have it>", "followUpSent": true }
 Statuses (pick the one that is true after this run):
   negotiating     price or terms are being discussed back and forth
   follow_up       we are waiting and a follow-up is due or was just prepared
@@ -231,7 +231,7 @@ Statuses (pick the one that is true after this run):
   lost            the sender declined, walked away, or the negotiation ended with no agreed price (note why)
   founder_review  Founder Review: starred, needs the founder
   awaiting_sender we replied and are waiting for them
-  forward_draft   a BD or HR forward is drafted, not sent
+  forward_draft   a BD or HR forward is drafted, not sent. ALWAYS add "team": "bd" for a Mechanics #5 forward (to bd.havstrategy@gmail.com) or "team": "hr" for a Mechanics #5a forward (to hr@havstrategy.com); the dashboard lists the two separately. For an HR row set "category" to "HR - resume/internship" and leave out price. Never send "team" on any other status.
   no_action       newsletter, spam, auto-reply, bounce, restricted niche
 Rules: set "followUpSent": true ONLY when a follow-up email was actually sent and confirmed in the Sent folder; otherwise leave it out. Include only what you verified and leave out any field you don't know. Never guess an email address. Never mark a draft as sent. The same mailbox + sender + subject updates the same row, so re-sending is safe. "run.note" is one line (reviewed per mailbox, replies sent, BD/HR forward drafts, remaining unread, errors); use "ok": false if the run stopped early. On checkpoint reports the "run" object is optional; send it only on the final report. A reply of {"saved": n, "errors": []} means it worked; if it fails or has errors, say so in the final report and retry at most once.
 To see what is still open before deciding on follow-ups, run fetch("/api/mail/threads", { headers: { "Authorization": "Bearer ${k}" } }).then(r => r.text()) in the same tab. Follow the doc's Section 9 follow-up rules (never repeated follow-ups without an approved schedule; ask the founder if none exists).
