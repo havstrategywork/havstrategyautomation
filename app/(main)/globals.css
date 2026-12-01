@@ -516,6 +516,35 @@ button.stat-btn.active { border-color: var(--accent); box-shadow: 0 0 0 3px colo
 .badge[data-s="approved"] { background: var(--good-bg); color: var(--good); }
 .badge[data-s="archived"] { background: var(--gray-bg); color: var(--muted); }
 .campaign + .campaign { margin-top: 1rem; }
+/* campaign cards: status stripe -> title + primary action -> progress -> numbers -> collapsible detail -> footer actions */
+.cp { padding: 0; overflow: hidden; border-left: 4px solid var(--border-strong); }
+.cp[data-s="new"], .cp[data-s="shortlisting"] { border-left-color: var(--info); }
+.cp[data-s="awaiting_approval"] { border-left-color: var(--warn); }
+.cp[data-s="approved"] { border-left-color: var(--good); }
+.cp[data-s="failed"] { border-left-color: var(--bad); }
+.cp[data-s="archived"] { opacity: .72; }
+.cp-group { margin: 2rem 0 .75rem; font-size: 12.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 650; }
+.cp-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; padding: 1.2rem 1.4rem .9rem; }
+.cp-title { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.02em; }
+.cp-meta { margin-top: .35rem; color: var(--muted); font-size: 13px; }
+.cp-sec { padding: 1rem 1.4rem; border-top: 1px solid var(--border); }
+.cp-note { margin: 0; padding: .7rem 1.4rem; font-size: 13px; color: var(--text-2); background: var(--surface-2); border-top: 1px solid var(--border); }
+.cp-prog .bar { margin: .5rem 0 .85rem; height: 8px; }
+.cp-tiers { display: flex; gap: .5rem; flex-wrap: wrap; }
+.cp-tier { display: inline-flex; gap: .45rem; align-items: baseline; padding: .3rem .75rem; border: 1px solid var(--border); border-radius: 99px; font-size: 12.5px; background: var(--surface-2); }
+.cp-tier b { font-weight: 620; } .cp-tier em { font-style: normal; color: var(--warn); font-weight: 600; }
+.cp .kpis { margin: 0; }
+.cp .kpi.zero { opacity: .5; }
+.cp-act { background: color-mix(in srgb, var(--warn-bg) 40%, var(--surface)); }
+.cp-fold > summary { list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .85rem 1.4rem; border-top: 1px solid var(--border); cursor: pointer; color: var(--text); font-weight: 600; font-size: 14px; }
+.cp-fold > summary::-webkit-details-marker { display: none; }
+.cp-fold > summary::after { content: "+"; color: var(--muted); font-weight: 500; font-size: 18px; line-height: 1; }
+.cp-fold[open] > summary::after { content: "−"; }
+.cp-fold > summary small { color: var(--muted); font-weight: 450; margin-left: .5rem; font-size: 12.5px; }
+.cp-fold > summary:hover { background: var(--surface-2); }
+.cp-fold > section { padding: .25rem 1.4rem 1.2rem; }
+.cp-foot { display: flex; justify-content: flex-end; align-items: center; gap: .5rem; flex-wrap: wrap; padding: .9rem 1.4rem; border-top: 1px solid var(--border); background: var(--surface-2); }
+@media (max-width: 900px) { .cp-head, .cp-sec, .cp-note, .cp-foot { padding-left: 1rem; padding-right: 1rem; } .cp-fold > summary { padding-left: 1rem; padding-right: 1rem; } .cp-fold > section { padding-left: 1rem; padding-right: 1rem; } }
 .campaign td input[type=checkbox] { width: 17px; height: 17px; }
 .checks { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: .7rem; }
 .checks li { display: flex; gap: .75rem; align-items: flex-start; }

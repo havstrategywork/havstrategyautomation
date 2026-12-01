@@ -179,8 +179,10 @@ open at the low end of it; the top is the hard limit.
    round is allowed, still at or below the ceiling. If they still won't come down, escalate (a human decides); don't close the door yourself.
 5. Never reveal or hint at the ceiling or "budget"/"max". Every price you write goes in `price`. **The server refuses any offer above the
    ceiling, and refuses ALL prices if the client has no ceiling set** (then just ask their rate and escalate).
-6. When both sides clearly confirm one number: `PATCH {agreedRate, status:"Agreed"}`, then escalate with reason "deal agreed, send
-   contract/details". Never promise payment terms, exclusivity, usage rights or timelines that aren't in the brief.
+6. Agreement = the creator clearly says yes to a barter/gifted offer (no cash), or both sides confirm one number at or below the ceiling. Then `PATCH {status:"Agreed"}`
+   (plus `agreedRate` only for a priced deal; none for barter), ask for their **email once** in the same reply, and keep the chat open (don't escalate yet). When they send it:
+   `PATCH {email, contactSource:"given by the creator in an Instagram DM"}`, thank them, then escalate with reason "deal agreed (barter | <price>), email <address>: send guidelines/details"
+   (or "email not provided" after one more ask). Any email a creator types in a watched chat is saved the same way, even in an escalated one. Never promise payment terms, exclusivity, usage rights or timelines that aren't in the brief.
 
 **Escalate** (`POST /api/conversations/:creatorId/escalate {reason}`, then stop replying to that thread) when: contract, legal, exclusivity,
 usage rights, invoicing; a deal is agreed; they're upset, hostile or ask for a human; anything the brief doesn't cover; you're unsure; an

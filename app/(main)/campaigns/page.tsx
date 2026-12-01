@@ -67,6 +67,7 @@ export default async function Campaigns({ searchParams }: { searchParams: Promis
       {err && <div className="notice" role="alert" style={{ borderLeftColor: "var(--bad)" }}>{err}</div>}
       {ok && <div className="notice" role="status">{ok}</div>}
 
+      {reviewClients.length > 0 && <h2 className="cp-group">Client review</h2>}
       {reviewClients.map((cid) => {
         const cl = reviewNames.get(cid);
         const mineBatches = batches.filter((b) => String(b.clientId) === cid);
@@ -164,6 +165,7 @@ export default async function Campaigns({ searchParams }: { searchParams: Promis
       })}
       {!list.length && <div className="card empty">No campaigns yet to see here. Click <b>✦ New brief</b> (bottom right) to start one.</div>}
 
+      {list.length > 0 && <h2 className="cp-group">Campaigns</h2>}
       {list.map((b) => {
         const cl = b.clientId ? cls.get(String(b.clientId)) : undefined;
         const pending = b.shortlist.filter((s) => !s.decision);
@@ -172,78 +174,55 @@ export default async function Campaigns({ searchParams }: { searchParams: Promis
         // per-campaign stats: the creators approved for this campaign, by where they are now (status is the creator's own)
         const mine = b.shortlist.filter((s) => s.decision === "approved").flatMap((s) => { const c = people.get(String(s.creatorId)); return c ? [c] : []; });
         const st = (c: (typeof mine)[number]) => c.status ?? "New";
-        const contacted = mine.filter((c) => c.dmSentAt || st(c) !== "New");
+        const contacted = mine.filter((c) => c.dmSentAt || c.m1EmailAt || st(c) !== "New");
         const stat = (s: string) => mine.filter((c) => st(c) === s).length;
         const replied = mine.filter((c) => ["Replied", "Negotiating", "Agreed", "Declined"].includes(st(c))).length;
         const tiles: [string, number][] = [
-          ["Approved", mine.length], ["Queued", mine.filter((c) => !c.dmSentAt && queuedIds.has(String(c._id))).length], ["Contacted", contacted.length],
-          ["Replied", replied], ["Negotiating", stat("Negotiating")], ["Closed (agreed)", stat("Agreed")], ["Declined", stat("Declined")], ["No reply yet", contacted.length - replied],
+          ["Queued", mine.filter((c) => !c.dmSentAt && queuedIds.has(String(c._id))).length], ["Contacted", contacted.length], ["No reply yet", contacted.length - replied],
+          ["Replied", replied], ["Negotiating", stat("Negotiating")], ["Agreed", stat("Agreed")], ["Declined", stat("Declined")],
         ];
         const rank = (c: (typeof mine)[number]) => ["Negotiating", "Agreed", "Replied", "DM Sent", "Declined", "New"].indexOf(st(c));
+        const need = b.rows.reduce((n, r) => n + r.count, 0);
+        const pct = need ? Math.min(100, Math.round((approved.length / need) * 100)) : 0;
         return (
-          <section key={String(b._id)} className="card campaign">
-            <div className="row spread">
-              <div><h2 style={{ margin: 0 }}>{b.client}</h2><div className="small muted">{b.products.map((p) => p.name).join(" · ")} · started {ago(b.createdAt)}{b.runs ? ` · ${b.runs} Cowork run${b.runs === 1 ? "" : "s"}` : ""}</div></div>
-              <div className="row" style={{ gap: ".5rem" }}>
-                {b.clientId && b.status !== "archived" && (
-                  <form action={setPriority} className="row" style={{ gap: ".35rem" }} title="High-priority campaigns get their DMs, follow-ups and replies sent first">
-                    <input type="hidden" name="id" value={String(b.clientId)} />
-                    <Select name="priority" compact ariaLabel="Campaign priority" defaultValue={cl?.priority ?? "normal"} options={[{ value: "high", label: "High priority" }, { value: "normal", label: "Normal priority" }, { value: "low", label: "Low priority" }]} />
-                    <button className="ghost small-btn">Set</button>
-                  </form>
-                )}
-                {b.shortlist.length > 0 && <a className="btn ghost small-btn" href={`/campaigns/export/${b._id}`}>Export .csv</a>}
+          <section key={String(b._id)} className="card cp campaign" data-s={b.status}>
+            <header className="cp-head">
+              <div>
+                <div className="row" style={{ gap: ".6rem" }}>
+                  <h2 className="cp-title">{b.client}</h2>
+                  <Badge s={b.status}>{LABEL[b.status]}</Badge>
+                  {cl?.priority === "high" && <span className="pill">High priority</span>}
+                </div>
+                <div className="cp-meta">{b.products.map((p) => p.name).join(" · ")} · started {ago(b.createdAt)}{b.runs ? ` · ${b.runs} Cowork run${b.runs === 1 ? "" : "s"}` : ""}</div>
+              </div>
+              <div className="row">
+                <Link className="btn" href={`/campaigns/${b._id}`}>Creators &amp; M1</Link>
                 {b.status !== "archived" && (
                   <BriefChat edit={{ id: String(b._id), data: { step: 0, client: b.client, products: b.products.length ? b.products : [{ name: "", about: "" }], rows: b.rows.length ? b.rows : [{ tier: "Micro", count: 2, budget: 10000 }], currency: b.currency, other: b.other, message: b.message, followUp: b.followUp, sheetUrl: b.sheetUrl ?? "" } }} />
                 )}
-                <Badge s={b.status}>{LABEL[b.status]}</Badge>
               </div>
-            </div>
-            {b.note && <p className="small" style={{ margin: ".75rem 0 0" }}>{b.note}</p>}
+            </header>
+            {b.note && <p className="cp-note">{b.note}</p>}
 
-            <div className="tablewrap" style={{ marginTop: "1rem" }}>
-              <table>
-                <thead><tr><th>Creator type</th><th className="num">Need</th><th className="num">Budget each</th><th className="num">Waiting for you</th><th className="num">Approved</th></tr></thead>
-                <tbody>{b.rows.map((r) => (
-                  <tr key={r.tier}><td>{r.tier} <span className="muted small">({tierRange(r.tier)})</span></td><td className="num">{r.count}</td><td className="num">{money(r.budget, b.currency)}</td><td className="num">{count(r.tier, pending)}</td><td className="num">{count(r.tier, approved)}</td></tr>
-                ))}</tbody>
-              </table>
+            <div className="cp-sec cp-prog">
+              <div className="row spread"><b>{approved.length} of {need} creators approved</b>{pending.length > 0 && <span className="small" style={{ color: "var(--warn)", fontWeight: 600 }}>{pending.length} waiting for you</span>}</div>
+              <div className="bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Creators approved"><i style={{ width: `${pct}%` }} /></div>
+              <div className="cp-tiers">{b.rows.map((r) => (
+                <span key={r.tier} className="cp-tier" title={`${r.tier}: ${tierRange(r.tier)}`}>
+                  <b>{r.tier}</b><span>{count(r.tier, approved)}/{r.count}</span><span className="muted">{money(r.budget, b.currency)} each</span>
+                  {count(r.tier, pending) > 0 && <em>{count(r.tier, pending)} waiting</em>}
+                </span>
+              ))}</div>
             </div>
 
             {mine.length > 0 && (
-              <details style={{ marginTop: "1rem" }}>
-                <summary style={{ cursor: "pointer" }}><b>View stats</b> <span className="small muted">· {contacted.length} contacted · {stat("Negotiating")} negotiating · {stat("Agreed")} closed</span></summary>
-                <section>
-                <div className="tablewrap" style={{ marginTop: ".75rem" }}>
-                  <table>
-                    <thead><tr>{tiles.map(([k]) => <th key={k} className="num">{k}</th>)}</tr></thead>
-                    <tbody><tr>{tiles.map(([k, n]) => <td key={k} className="num"><b>{n}</b></td>)}</tr></tbody>
-                  </table>
-                </div>
-                <div className="tablewrap" style={{ marginTop: ".75rem" }}>
-                  <table>
-                    <thead><tr><th>Creator</th><th>Type</th><th>Status</th><th>DM sent</th><th className="num">They quoted</th><th className="num">Agreed</th><th>Last reply</th></tr></thead>
-                    <tbody>{[...mine].sort((a, z) => rank(a) - rank(z)).map((c) => (
-                      <tr key={String(c._id)}>
-                        <td><Link href={`/creators/${c._id}`}><b>{c.igHandle ? `@${c.igHandle}` : c.name}</b></Link></td>
-                        <td><span className="badge tier">{tierOf(c.followers ?? 0)}</span></td>
-                        <td><Badge s={st(c)} /></td>
-                        <td className="small">{c.dmSentAt ? ago(c.dmSentAt) : queuedIds.has(String(c._id)) ? "Queued" : "—"}</td>
-                        <td className="num">{c.quotedRate ?? "—"}</td>
-                        <td className="num">{c.agreedRate ?? "—"}</td>
-                        <td className="small muted">{c.response?.slice(0, 120)}</td>
-                      </tr>
-                    ))}</tbody>
-                  </table>
-                </div>
-                </section>
-              </details>
+              <div className="cp-sec"><div className="kpis">{tiles.map(([k, n]) => <div key={k} className={`kpi${n ? "" : " zero"}`}><span className="kpi-label">{k}</span><span className="kpi-value">{n}</span></div>)}</div></div>
             )}
 
             {b.status === "awaiting_approval" && (
-              <form action={approveBrief} className="form" style={{ marginTop: "1.25rem" }}>
+              <form action={approveBrief} className="form cp-sec cp-act">
                 <input type="hidden" name="id" value={String(b._id)} />
-                <h3 style={{ margin: 0 }}>Shortlist: untick anyone you don&apos;t want the outreach to be sent.</h3>
+                <h3 style={{ margin: 0 }}>Needs your approval: untick anyone you don&apos;t want contacted</h3>
                 <div className="tablewrap">
                   <table>
                     <thead><tr><th style={{ width: 40 }} /><th>Creator</th><th className="num">Followers</th><th>Type</th><th className="num">Fit</th><th>Why</th></tr></thead>
@@ -281,33 +260,73 @@ export default async function Campaigns({ searchParams }: { searchParams: Promis
               </form>
             )}
 
-            {b.status !== "awaiting_approval" && b.status !== "archived" && (
-              <form className="row" style={{ marginTop: "1rem", justifyContent: "flex-end" }}>
-                <input type="hidden" name="id" value={String(b._id)} />
-                {(b.status === "approved" || b.status === "failed") && <button formAction={findMore} className="ghost">Find more creators</button>}
-                <button formAction={archiveBrief} className="ghost">Archive</button>
-              </form>
-            )}
-            {b.status === "archived" && <DeleteCampaignButton action={deleteBrief} id={String(b._id)} />}
-            {cl && (
-              <form className="form" style={{ marginTop: "1rem" }}>
-                <input type="hidden" name="id" value={String(cl._id)} />
-                <label>Email to creators the client approves (first line: Subject: ...; {"{{name}}"} {"{{handle}}"} {"{{rate}}"} {"{{brand}}"} are filled in)
-                  <textarea name="guidelines" rows={8} defaultValue={cl.guidelinesTemplate || DEFAULT_GUIDELINES} placeholder={"Subject: Our collab guidelines, [Brand] x @{{handle}}\n\nHi {{name}}, ..."} />
-                </label>
-                <label>Terms doc (Google Doc with {"{{name}}"}/{"{{brand}}"} placeholders; merged and attached as a personalized PDF per creator)
-                  <input type="url" name="termsDocUrl" placeholder="https://docs.google.com/document/d/…" defaultValue={cl.termsDocId ? `https://docs.google.com/document/d/${cl.termsDocId}/edit` : ""} />
-                </label>
-                <div className="row spread" style={{ alignItems: "center" }}>
-                  <div>
-                    <div className="small muted">Brand guidelines/deck (PDF or PPTX, attached as-is to every creator)</div>
-                    {cl.guidelinesFileName && <div className="small">Current: {cl.guidelinesFileName}</div>}
-                    <GuidelinesUpload clientId={String(cl._id)} />
+            {mine.length > 0 && (
+              <details className="cp-fold">
+                <summary><span>Creators<small>{contacted.length} contacted · {stat("Negotiating")} negotiating · {stat("Agreed")} closed</small></span></summary>
+                <section>
+                  <div className="tablewrap">
+                    <table>
+                      <thead><tr><th>Creator</th><th>Type</th><th>Status</th><th>Contacted</th><th className="num">They quoted</th><th className="num">Agreed</th><th>Last reply</th></tr></thead>
+                      <tbody>{[...mine].sort((a, z) => rank(a) - rank(z)).map((c) => (
+                        <tr key={String(c._id)}>
+                          <td><Link href={`/creators/${c._id}`}><b>{c.igHandle ? `@${c.igHandle}` : c.name}</b></Link></td>
+                          <td><span className="badge tier">{tierOf(c.followers ?? 0)}</span></td>
+                          <td><Badge s={st(c)} /></td>
+                          <td className="small">{c.dmSentAt ? ago(c.dmSentAt) : c.m1EmailAt ? `Email ${ago(c.m1EmailAt)}` : queuedIds.has(String(c._id)) ? "Queued" : "—"}</td>
+                          <td className="num">{c.quotedRate ?? "—"}</td>
+                          <td className="num">{c.agreedRate ?? "—"}</td>
+                          <td className="small muted">{c.response?.slice(0, 120)}</td>
+                        </tr>
+                      ))}</tbody>
+                    </table>
                   </div>
-                  <button formAction={saveGuidelinesAction} className="ghost">Save guidelines</button>
-                </div>
-              </form>
+                </section>
+              </details>
             )}
+
+            {cl && b.status !== "archived" && (
+              <details className="cp-fold">
+                <summary><span>Priority &amp; client emails<small>guidelines, terms, brand deck</small></span></summary>
+                <section>
+                  {b.clientId && (
+                    <form action={setPriority} className="row" style={{ gap: ".5rem", marginBottom: "1rem" }} title="High-priority campaigns get their DMs, follow-ups and replies sent first">
+                      <input type="hidden" name="id" value={String(b.clientId)} />
+                      <span className="small muted">Send order</span>
+                      <Select name="priority" compact ariaLabel="Campaign priority" defaultValue={cl.priority ?? "normal"} options={[{ value: "high", label: "High priority" }, { value: "normal", label: "Normal priority" }, { value: "low", label: "Low priority" }]} />
+                      <button className="ghost small-btn">Set</button>
+                    </form>
+                  )}
+                  <form className="form">
+                    <input type="hidden" name="id" value={String(cl._id)} />
+                    <label>Email to creators the client approves (first line: Subject: ...; {"{{name}}"} {"{{handle}}"} {"{{rate}}"} {"{{brand}}"} are filled in)
+                      <textarea name="guidelines" rows={8} defaultValue={cl.guidelinesTemplate || DEFAULT_GUIDELINES} placeholder={"Subject: Our collab guidelines, [Brand] x @{{handle}}\n\nHi {{name}}, ..."} />
+                    </label>
+                    <label>Terms doc (Google Doc with {"{{name}}"}/{"{{brand}}"} placeholders; merged and attached as a personalized PDF per creator)
+                      <input type="url" name="termsDocUrl" placeholder="https://docs.google.com/document/d/…" defaultValue={cl.termsDocId ? `https://docs.google.com/document/d/${cl.termsDocId}/edit` : ""} />
+                    </label>
+                    <div className="row spread" style={{ alignItems: "center" }}>
+                      <div>
+                        <div className="small muted">Brand guidelines/deck (PDF or PPTX, attached as-is to every creator)</div>
+                        {cl.guidelinesFileName && <div className="small">Current: {cl.guidelinesFileName}</div>}
+                        <GuidelinesUpload clientId={String(cl._id)} />
+                      </div>
+                      <button formAction={saveGuidelinesAction} className="ghost">Save guidelines</button>
+                    </div>
+                  </form>
+                </section>
+              </details>
+            )}
+
+            {b.status === "archived" ? (
+              <div className="cp-foot"><DeleteCampaignButton action={deleteBrief} id={String(b._id)} /></div>
+            ) : b.status !== "awaiting_approval" ? (
+              <form className="cp-foot">
+                <input type="hidden" name="id" value={String(b._id)} />
+                {b.shortlist.length > 0 && <a className="btn ghost small-btn" href={`/campaigns/export/${b._id}`}>Export .csv</a>}
+                {(b.status === "approved" || b.status === "failed") && <button formAction={findMore} className="ghost small-btn">Find more creators</button>}
+                <button formAction={archiveBrief} className="ghost small-btn">Archive</button>
+              </form>
+            ) : null}
           </section>
         );
       })}

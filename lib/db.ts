@@ -43,6 +43,7 @@ export type Creator = {
   clientDecision?: "yes" | "no"; // the client's answer, from the file a human uploaded
   clientNote?: string;
   decidedAt?: Date;
+  m1EmailAt?: Date; // the M1 (first) email went out from the campaign page (lib/m1.ts); set before sending so a double click can't mail twice
   guidelinesSentAt?: Date; // the guidelines email went out; later sheet changes are ignored
   scriptReminderSentAt?: Date; // script reminder email went out (once per creator, only after guidelines)
   deadlineEmailAt?: Date; // last deadline email (at most one per creator per day, only after guidelines)
@@ -56,6 +57,7 @@ export type Client = {
   tierRates?: Record<string, string>; // per-tier cap, keyed by tier name (Nano, Micro, Mid-tier, Macro, Mega), e.g. { Nano: "10k INR" }; overrides maxRate for that tier
   maxRate?: string; // budget text with currency, e.g. "20k INR"; budget per creator: search excludes creators quoting above it, and Claude can never offer/agree above it
   dmTemplate?: string; // the user's pasted message, sent word for word; {{name}} / {{handle}} are filled per creator
+  m1Template?: string; // first EMAIL to a creator, sent from the campaign page. First line "Subject: ..."; {{name}} {{full_name}} {{handle}} {{brand}} {{product_name}} {{followers}} {{niche}} are filled in
   sheetUrl?: string; // the client's own Google Sheet (from the brief): each review batch becomes a new "Content creators" tab in it
   guidelinesTemplate?: string; // email sent to creators the client said Yes to. First line "Subject: ..."; {{name}} {{handle}} {{rate}} are filled in
   scriptReminderTemplate?: string; // sent after guidelines: reminds the creator to send their script. Same format; also {{deadline}} {{days}}

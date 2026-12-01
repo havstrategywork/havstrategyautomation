@@ -10,6 +10,9 @@ import { docIdFromUrl, type BriefInput } from "@/lib/brief";
 import { upsertClient } from "@/lib/clients";
 import { isPriority } from "@/lib/priority";
 import { render } from "@/lib/template";
+import { checkM1 } from "@/lib/m1rules";
+import { sendM1 } from "@/lib/m1";
+import { tierOf } from "@/lib/fields";
 import { applyAnswers, createBatch, createLocalBatch, deadlineVars, markShared, sendFollowEmail, sendGuidelines, type FollowEmail } from "@/lib/deals";
 import { daysLabel, daysLeft } from "@/lib/dealrules";
 import { csvRows } from "@/lib/dealrules";
@@ -166,6 +169,49 @@ async function sendFollow(fd: FormData, kind: FollowEmail) {
 }
 export async function sendScriptReminderAction(fd: FormData) { await sendFollow(fd, "script"); }
 export async function sendDeadlineAction(fd: FormData) { await sendFollow(fd, "deadline"); }
+
+// M1 emails from the campaign's own page (/campaigns/[id]): a human picks creators and clicks Send; the server mails them right away (lib/m1.ts).
+const m1Back = (id: ObjectId, kind: "ok" | "err", msg: string): never => redirect(`/campaigns/${id}?${kind}=${encodeURIComponent(msg)}`);
+
+export async function saveM1Action(fd: FormData) {
+  await requireUser();
+  const id = idOf(fd), tpl = String(fd.get("m1Template") ?? "").trim();
+  let err = "";
+  try {
+    checkM1(tpl);
+    const { briefs, clients } = await db();
+    const b = await briefs.findOne({ _id: id });
+    if (!b?.clientId) throw new Error("campaign has no client");
+    await clients.updateOne({ _id: b.clientId }, { $set: { m1Template: tpl } });
+  } catch (e) { err = (e as Error).message; }
+  revalidatePath(`/campaigns/${id}`);
+  m1Back(id, err ? "err" : "ok", err ? `Not saved: ${err}` : "M1 message saved.");
+}
+
+export async function sendM1Action(fd: FormData) {
+  await requireUser();
+  const id = idOf(fd), picked = fd.getAll("pick").map(String).filter((s) => ObjectId.isValid(s)).map((s) => new ObjectId(s));
+  let msg = "", err = "";
+  try {
+    if (!picked.length) throw new Error("tick at least one creator");
+    const r = await sendM1(id, picked, String(fd.get("product") ?? ""));
+    msg = `M1 emailed to ${r.sent}.${r.skipped.length ? ` Skipped: ${r.skipped.join(", ")}.` : ""}${r.blocked ? ` ${r.blocked} held back by EMAIL_ALLOWLIST (test mode).` : ""}${r.failed ? ` ${r.failed} failed (see Outreach).` : ""}${r.capped ? " Stopped at the daily email cap." : ""}`;
+  } catch (e) { err = (e as Error).message; }
+  revalidatePath(`/campaigns/${id}`);
+  m1Back(id, err ? "err" : "ok", err || msg);
+}
+
+/** Adds an existing creator (searched on the campaign page) to this campaign's list. Sending still needs a tick + Send. */
+export async function addCreatorAction(fd: FormData) {
+  await requireUser();
+  const id = idOf(fd), cid = String(fd.get("creatorId") ?? "");
+  if (!ObjectId.isValid(cid)) throw new Error("bad id");
+  const { briefs, creators } = await db();
+  const c = await creators.findOne({ _id: new ObjectId(cid) });
+  if (c) await briefs.updateOne({ _id: id, "shortlist.creatorId": { $ne: c._id } }, { $push: { shortlist: { creatorId: c._id!, tier: tierOf(c.followers ?? 0), why: "Added by hand" } } });
+  revalidatePath(`/campaigns/${id}`);
+  m1Back(id, "ok", c ? `Added ${c.igHandle ? `@${c.igHandle}` : c.name}.` : "Creator not found.");
+}
 
 /** Back to Cowork for more candidates (it skips everyone already on the shortlist). */
 export async function findMore(fd: FormData) {

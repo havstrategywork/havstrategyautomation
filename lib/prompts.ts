@@ -87,6 +87,9 @@ PART A — Replies and negotiation
    - from the creator -> POST /api/messages {"direction":"in","igHandle":"<handle>","text":"<text>"}
    - from our account -> POST /api/messages {"direction":"out","by":"human","igHandle":"<handle>","text":"<text>"}
    If lastLogged is null, post the whole chat from the start. Duplicates are ignored by the server.
+   EMAILS: in ANY watched chat (even one already escalated), if the creator themselves typed an email address in a message, save it:
+   PATCH /api/creators/<creatorId> {"email":"<exactly as written>","contactSource":"given by the creator in an Instagram DM"}. Only an address the creator wrote
+   (never one from a bio, a signature or someone else; never guessed or "fixed"). This is logging, not replying: it needs no reply and works on escalated chats.
 3. GET /api/conversations?view=pending: chats where the creator spoke last. Skip anything not listed (someone already answered).
    EVERY listed chat gets a reply this run (no batch limit), unless it must be escalated. Only when this list is empty (nobody is waiting on us) do you
    go on to PART B and its follow-ups. For each one read the whole "thread" and the "client": "offer" is the brief, "tierRates"/"maxRate" are the budget limits.
@@ -111,11 +114,18 @@ Money (amounts are text with a currency, e.g. "10k INR"; talk in the client's cu
 4. Quote above the limit: counter at or below the limit ("this is what we can do for this collaboration"). One more round is allowed,
    still at or below. If they won't come down, escalate. Don't close the door yourself.
 5. Never reveal or hint at the limit, "budget" or "max".
-6. Both sides confirm one number: PATCH /api/creators/<creatorId> {"agreedRate":"<amount currency>","status":"Agreed"}, then escalate with
-   reason "deal agreed, send contract/details". Never promise payment terms, exclusivity, usage rights or timelines not in the offer.
+6. AGREEMENT = (a) the creator clearly says yes to a collaboration whose offer has no cash (barter / gifted / product only), or (b) both sides confirm one number
+   at or below the limit. Then, in this order:
+   - PATCH /api/creators/<creatorId> {"status":"Agreed"} (for (b) also "agreedRate":"<amount currency>"; for a barter deal send NO agreedRate).
+   - In the SAME reply that thanks them, ask for their email ONCE, e.g. "Great, thanks! Could you share the best email to send the details and guidelines to?"
+     Skip the ask if their email is already in the thread. Never ask for an email before they have agreed. Don't ask for a phone number or home address (a human collects those).
+   - Stay in the chat, do NOT escalate yet. When they next write: if they gave an email, save it (PATCH {"email":"<exactly as they wrote it>","contactSource":"given by the creator in an Instagram DM"}),
+     thank them in one line ("Thank you! We'll send the details to that address."), then escalate with reason "deal agreed (barter | <amount currency>), email <address>: send guidelines/details".
+     If they didn't give one, ask once more; if there is still none, escalate with reason "deal agreed (barter | <amount currency>), email not provided".
+   Never promise payment terms, exclusivity, usage rights or timelines that are not in the offer.
 
 Escalate (POST /api/conversations/<creatorId>/escalate {"reason":"..."}, then stop replying to that chat) for: contracts, legal, exclusivity,
-usage rights, invoicing; a deal agreed; upset/hostile creators or anyone asking for a human; anything the offer doesn't cover; when unsure;
+usage rights, invoicing; a deal agreed (after the email step in rule 6); upset/hostile creators or anyone asking for a human; anything the offer doesn't cover; when unsure;
 an agent/manager taking over; off-topic or spam.
 Stop signals ("stop", "not interested", "unsubscribe"): reply once with a short polite close, PATCH /api/creators/<creatorId>
 {"status":"Declined"}, and never message them again.

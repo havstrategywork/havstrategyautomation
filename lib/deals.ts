@@ -1,6 +1,6 @@
 // Agreed deals -> Google Sheet (human reviews it, hands it to the client) -> human uploads the client's Yes/No file back -> guidelines email to the creators the client said Yes to.
 import { ObjectId } from "mongodb";
-import nodemailer from "nodemailer";
+import { mailer } from "./mailer";
 import { db, sentToday, type Creator } from "./db";
 import { tierOf } from "./fields";
 import { addTab, createSheet, mergeDocToPdf } from "./sheet";
@@ -120,9 +120,7 @@ export async function sendGuidelines(clientId: ObjectId) {
   if (!cl) throw new Error("client not found");
   const tplG = cl.guidelinesTemplate || DEFAULT_GUIDELINES;
   render(tplG, { name: "x", handle: "x", rate: "x", brand: "x" }); // fail early on a bad placeholder
-  const user = process.env.GMAIL_USER, pass = process.env.GMAIL_APP_PASSWORD;
-  if (!user || !pass) throw new Error("GMAIL_USER / GMAIL_APP_PASSWORD are not set");
-  const mail = nodemailer.createTransport({ service: "gmail", auth: { user, pass } });
+  const { user, mail } = mailer();
   const cap = Number(process.env.EMAIL_DAILY_CAP ?? 100);
   const res = { sent: 0, noEmail: [] as string[], blocked: 0, failed: 0, capped: false };
   for (const c of await creators.find({ dealClientId: clientId, clientDecision: "yes", guidelinesSentAt: { $exists: false } }).toArray()) {
@@ -185,9 +183,7 @@ export async function sendFollowEmail(clientId: ObjectId, kind: FollowEmail) {
   if (kind === "deadline" && daysLeft(cl.contentDeadline) === null) throw new Error("set the content deadline date for this client first");
   const dv = deadlineVars(cl.contentDeadline);
   render(tpl, { name: "x", handle: "x", rate: "x", brand: "x", ...dv }); // fail early on a bad placeholder
-  const user = process.env.GMAIL_USER, pass = process.env.GMAIL_APP_PASSWORD;
-  if (!user || !pass) throw new Error("GMAIL_USER / GMAIL_APP_PASSWORD are not set");
-  const mail = nodemailer.createTransport({ service: "gmail", auth: { user, pass } });
+  const { user, mail } = mailer();
   const cap = Number(process.env.EMAIL_DAILY_CAP ?? 100);
   const res = { sent: 0, noEmail: [] as string[], blocked: 0, failed: 0, capped: false };
   for (const c of await creators.find(followFilter(clientId, kind)).toArray()) {

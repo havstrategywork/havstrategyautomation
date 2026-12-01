@@ -54,4 +54,6 @@ assert.ok(!briefsPrompt("u", "k").includes("/api/outreach {"), "briefs run must 
 const o = outreachPrompt("u", "k");
 assert.ok(o.includes('"error":"creator replied"'), "follow-up must check for a reply first");
 assert.ok(o.indexOf("PART A") < o.indexOf("PART B") && o.indexOf("PART B") < o.lastIndexOf("POST /api/run/end"), "replies must run before sends, and the run ends once at the end of both");
+assert.ok(o.includes("ask for their email ONCE") && o.includes("NO agreedRate") && o.includes('"contactSource"'), "an agreed deal (barter or within budget) must collect the creator's email");
+assert.ok(o.indexOf("Never ask for an email before they have agreed") > 0, "no email ask before agreement");
 console.log("automation ok");
