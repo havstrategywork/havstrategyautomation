@@ -1,3 +1,4 @@
+import { logged } from "@/lib/logs";
 import { ObjectId } from "mongodb";
 import { unauthorized } from "@/lib/auth";
 import { db, IG_CAP, igAllowed, sentToday } from "@/lib/db";
@@ -5,7 +6,7 @@ import { UNDELIVERED } from "@/lib/followup";
 import { markUndelivered } from "@/lib/outreach";
 
 // body: { ok: true } or { ok: false, error: "..." }. The cap is enforced here too, not just in /next.
-export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function POSTHandler(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const bad = unauthorized(req); if (bad) return bad;
   const { id } = await params;
   const b = await req.json().catch(() => ({ ok: true }));
@@ -23,3 +24,4 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   }
   return Response.json({ ok: true });
 }
+export const POST = logged(POSTHandler);

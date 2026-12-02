@@ -1,3 +1,4 @@
+import { logged } from "@/lib/logs";
 import { unauthorized } from "@/lib/auth";
 import { db, igAllowed } from "@/lib/db";
 import { isPaused } from "@/lib/control";
@@ -5,7 +6,7 @@ import { PRIORITIES } from "@/lib/priority";
 import { creatorRank, priorityRanks } from "@/lib/threads";
 
 // Queued replies for Claude-in-Chrome to type into the existing conversation (not a new DM).
-export async function GET(req: Request) {
+async function GETHandler(req: Request) {
   const bad = unauthorized(req); if (bad) return bad;
   const paused = await isPaused();
   if (paused) return Response.json({ paused: paused.reason, items: [] });
@@ -22,3 +23,4 @@ export async function GET(req: Request) {
   items.sort((a, b) => a.rank - b.rank); // stable: high-priority campaigns' replies are typed first
   return Response.json({ items: items.map((i) => ({ ...i, priority: PRIORITIES[i.rank] })) });
 }
+export const GET = logged(GETHandler);

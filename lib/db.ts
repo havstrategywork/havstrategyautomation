@@ -150,6 +150,7 @@ export type OnboardingHit = { _id?: ObjectId; ipHash: string; at: Date };
 export type OnboardingFormDoc = { _id: string; version: number; steps: Step[]; updatedAt: Date; by: string };
 // dashboard settings, one doc per area: _id "onboardingSheet" is where answers go, "onboardingNotion" where the brief page is created
 export type Setting = { _id: string; sheetUrl?: string; sheetId?: string; sheetName?: string; tab?: string; pageId?: string; pageUrl?: string; pageTitle?: string; updatedAt: Date; by?: string };
+export type Log = { _id?: ObjectId; at: Date; env: "local" | "deployed"; kind: "api" | "email"; method?: string; path?: string; query?: string; status?: number; ms?: number; note?: string; ua?: string }; // see lib/logs.ts
 export type BotSeen = { _id: string; at: Date }; // webhook message ids already handled (Meta retries)
 
 // Reuse one connection across requests and dev hot reloads. A FAILED attempt is forgotten, so the next request retries
@@ -180,6 +181,8 @@ async function setupIndexes(d: ReturnType<MongoClient["db"]>) {
   await d.collection("botSeen").createIndex({ at: 1 }, { expireAfterSeconds: 2 * 24 * 3600 });
   await d.collection("onboardingHits").createIndex({ at: 1 }, { expireAfterSeconds: 3600 });
   await d.collection("onboardingHits").createIndex({ ipHash: 1, at: 1 });
+  await d.collection("logs").createIndex({ at: 1 }, { expireAfterSeconds: 30 * 24 * 3600 });
+  await d.collection("logs").createIndex({ env: 1, at: -1 });
 }
 
 export async function db() {
@@ -207,6 +210,7 @@ export async function db() {
     onboardingHits: d.collection<OnboardingHit>("onboardingHits"),
     onboardingForm: d.collection<OnboardingFormDoc>("onboardingForm"),
     settings: d.collection<Setting>("settings"),
+    logs: d.collection<Log>("logs"),
   };
 }
 

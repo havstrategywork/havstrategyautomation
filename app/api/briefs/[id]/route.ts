@@ -1,3 +1,4 @@
+import { logged } from "@/lib/logs";
 import { ObjectId } from "mongodb";
 import { unauthorized } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -5,7 +6,7 @@ import { notify } from "@/lib/notify";
 
 // Cowork reports on a brief it claimed. body: { draftMessage?, note?, status?: "failed" }
 // (Approval, "find more" and archiving are dashboard-only: a human does those.)
-export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function PATCHHandler(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const bad = unauthorized(req); if (bad) return bad;
   const { id } = await params;
   if (!ObjectId.isValid(id)) return Response.json({ error: "bad id" }, { status: 400 });
@@ -20,3 +21,4 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (set.status === "failed") await notify(`Brief failed: ${r.client}`, String(set.note ?? ""));
   return Response.json(r);
 }
+export const PATCH = logged(PATCHHandler);

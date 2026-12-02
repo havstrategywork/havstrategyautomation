@@ -51,7 +51,7 @@ export default async function CampaignCreators({ params, searchParams }: { param
 
   return (
     <>
-      <PageHead title={b.client} sub={`${b.products.map((p) => p.name).join(" · ")} · ${b.shortlist.length} creators on this campaign`}>
+      <PageHead title={b.client} sub={`${b.products.map((p) => p.name).join(" · ")} · ${b.shortlist.length} creators on this campaign · M1 sent to ${people.filter((c) => c.m1EmailAt).length}`}>
         <Link className="btn ghost" href="/campaigns">← Campaigns</Link>
       </PageHead>
       {err && <div className="notice" role="alert" style={{ borderLeftColor: "var(--bad)" }}>{err}</div>}
@@ -114,7 +114,7 @@ export default async function CampaignCreators({ params, searchParams }: { param
                   <td><span className="badge tier">{s.tier || tierOf(c.followers ?? 0)}</span></td>
                   <td className="small">{c.location ?? "—"}</td>
                   <td className="small">{c.email ?? "—"}</td>
-                  <td className="small">{state ? (c.m1EmailAt ? <Badge s="DM Sent">{state}</Badge> : state) : "Ready"}</td>
+                  <td className="small">{c.m1EmailAt ? <span title={c.m1EmailAt.toLocaleString("en-GB", { timeZone: "Asia/Kolkata" })}><Badge s="m1">✓ M1 sent {ago(c.m1EmailAt)}</Badge></span> : state || "Ready"}</td>
                 </tr>
               ))}</tbody>
             </table>

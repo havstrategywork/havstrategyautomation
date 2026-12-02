@@ -335,6 +335,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .badge[data-s="bd"] { background: var(--info-bg); color: var(--info); }
 .badge[data-s="hr"] { background: var(--violet-bg); color: var(--violet); }
 .badge[data-s="awaiting_sender"] { background: var(--violet-bg); color: var(--violet); }
+.badge[data-s="m1"] { background: var(--good-bg); color: var(--good); }
 .badge[data-s="Declined"], .badge[data-s="failed"] { background: var(--bad-bg); color: var(--bad); }
 .badge.tier { background: transparent; border: 1px solid var(--border-strong); color: var(--text-2); }
 .badge.tier::before { display: none; }

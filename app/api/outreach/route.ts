@@ -1,8 +1,9 @@
+import { logged } from "@/lib/logs";
 import { unauthorized } from "@/lib/auth";
 import { db, type Outreach } from "@/lib/db";
 import { queueFirstDm } from "@/lib/outreach";
 
-export async function GET(req: Request) {
+async function GETHandler(req: Request) {
   const bad = unauthorized(req); if (bad) return bad;
   const u = new URL(req.url).searchParams;
   const status = u.get("status");
@@ -15,8 +16,10 @@ export async function GET(req: Request) {
 }
 
 // body: { creatorId, clientId?, igMessage?, useTemplate?, name? }. Queues a first IG DM (rules in lib/outreach.ts). Email outreach is off.
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   const bad = unauthorized(req); if (bad) return bad;
   const r = await queueFirstDm(await req.json());
   return r.error ? Response.json({ error: r.error }, { status: r.status }) : Response.json({ queued: r.queued, skipped: r.skipped });
 }
+export const GET = logged(GETHandler);
+export const POST = logged(POSTHandler);

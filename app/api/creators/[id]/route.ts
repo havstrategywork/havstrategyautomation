@@ -1,3 +1,4 @@
+import { logged } from "@/lib/logs";
 import { ObjectId } from "mongodb";
 import { unauthorized } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -6,7 +7,7 @@ import { notify } from "@/lib/notify";
 import { overCeiling, parseMoney } from "@/lib/money";
 import { ceilingFor } from "@/lib/threads";
 
-export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function PATCHHandler(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const bad = unauthorized(req); if (bad) return bad;
   const { id } = await params;
   let set;
@@ -24,3 +25,4 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (r && set.status === "Agreed") await notify(`Deal agreed: @${r.igHandle ?? r.name}`, `${r.agreedRate ?? ""} Send the contract/details.`);
   return r ? Response.json(r) : Response.json({ error: "not found" }, { status: 404 });
 }
+export const PATCH = logged(PATCHHandler);

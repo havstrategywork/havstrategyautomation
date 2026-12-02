@@ -1,6 +1,7 @@
 // M1 = the first email to a creator, sent straight from the server (nodemailer/Gmail) when a human clicks Send on a campaign's page.
 // Same safety rails as the other emails in deals.ts: EMAIL_ALLOWLIST (test mode), EMAIL_DAILY_CAP, and the creator is claimed before sending so a double click can't mail twice.
 import { ObjectId } from "mongodb";
+import { logEvent } from "./logs";
 import { mailer } from "./mailer";
 import { db, sentToday } from "./db";
 import { emailAllowed, splitSubject } from "./dealrules";
@@ -40,7 +41,9 @@ export async function sendM1(briefId: ObjectId, picked: ObjectId[], product: str
       await outreach.insertOne({ creatorId: id, clientId: cl._id, channel: "email", kind: "first", greet: firstName(c.name), subject, message: body, status: "sent", createdAt: new Date(), sentAt: new Date() });
       await creators.updateOne({ _id: id }, { $addToSet: { suggestedVia: cl._id! } });
       done.push(String(id)); res.sent++;
+      await logEvent({ kind: "email", method: "SMTP", path: "M1", status: 200, note: `M1 sent to ${tag} (${cl.name})` });
     } catch (e) {
+      await logEvent({ kind: "email", method: "SMTP", path: "M1", status: 500, note: `M1 to ${tag} failed: ${(e as Error).message.slice(0, 150)}` });
       await creators.updateOne({ _id: id }, { $unset: { m1EmailAt: "" } }); // release the claim so it can be retried
       await outreach.insertOne({ creatorId: id, clientId: cl._id, channel: "email", kind: "first", subject, message: body, status: "failed", error: (e as Error).message.slice(0, 200), createdAt: new Date() });
       res.failed++;

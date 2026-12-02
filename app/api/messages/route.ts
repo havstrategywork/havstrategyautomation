@@ -1,3 +1,4 @@
+import { logged } from "@/lib/logs";
 import { unauthorized } from "@/lib/auth";
 import { db, igAllowed } from "@/lib/db";
 import { cancelFollowups } from "@/lib/outreach";
@@ -12,7 +13,7 @@ import { alreadyLogged, ceilingFor, findCreator, nextAt } from "@/lib/threads";
  *  out by Claude : { direction:"out", creatorId | igHandle, text, price? }         a reply for Chrome to send. Put ANY price you state in price, e.g. "10k INR".
  * Re-posting a message already among the thread's last 10 is ignored.
  */
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   const bad = unauthorized(req); if (bad) return bad;
   const b = await req.json();
   const text = String(b.text ?? "").trim();
@@ -56,3 +57,4 @@ export async function POST(req: Request) {
   await creators.updateOne({ _id: c._id! }, { $unset: { guidance: "" } }); // guidance is used up once Claude has replied
   return Response.json({ ok: true, id: r.insertedId });
 }
+export const POST = logged(POSTHandler);

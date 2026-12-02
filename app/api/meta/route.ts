@@ -1,3 +1,4 @@
+import { logged } from "@/lib/logs";
 import { unauthorized } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { tierOf } from "@/lib/fields";
@@ -9,7 +10,7 @@ const count = (xs: (string | undefined | null)[]) => {
 };
 
 /** The database's actual vocabulary. Read this BEFORE turning a vague requirement into search terms. */
-export async function GET(req: Request) {
+async function GETHandler(req: Request) {
   const bad = unauthorized(req); if (bad) return bad;
   const { creators, clients } = await db();
   const all = await creators.find().limit(5000).toArray();
@@ -25,3 +26,4 @@ export async function GET(req: Request) {
     clients: (await clients.find().toArray()).map((c) => ({ id: c._id, name: c.name, niches: c.niches })),
   });
 }
+export const GET = logged(GETHandler);

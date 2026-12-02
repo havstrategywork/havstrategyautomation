@@ -1,9 +1,10 @@
+import { logged } from "@/lib/logs";
 import { unauthorized } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { notify } from "@/lib/notify";
 
 // body: { runId, ok, note? }. Releases the lock and records the heartbeat shown on the dashboard.
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   const bad = unauthorized(req); if (bad) return bad;
   const b = await req.json().catch(() => ({}));
   const { control, runs } = await db();
@@ -17,3 +18,4 @@ export async function POST(req: Request) {
   if (b.ok === false) await notify(`Run failed: ${st.run.kind}`, String(b.note ?? "").slice(0, 300));
   return Response.json({ ok: true });
 }
+export const POST = logged(POSTHandler);

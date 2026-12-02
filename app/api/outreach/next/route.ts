@@ -1,3 +1,4 @@
+import { logged } from "@/lib/logs";
 import { unauthorized } from "@/lib/auth";
 import { db, IG_CAP, igAllowed, sentToday } from "@/lib/db";
 import { isPaused } from "@/lib/control";
@@ -7,7 +8,7 @@ import { priorityRanks } from "@/lib/threads";
 
 // What Claude-in-Chrome should DM right now: queued IG items (first DMs and follow-ups), limited to today's remaining cap.
 // followUp:true = type it in the EXISTING thread (our first DM is already there); the creator has not replied.
-export async function GET(req: Request) {
+async function GETHandler(req: Request) {
   const bad = unauthorized(req); if (bad) return bad;
   const paused = await isPaused();
   if (paused) return Response.json({ paused: paused.reason, remaining: 0, items: [] });
@@ -31,3 +32,4 @@ export async function GET(req: Request) {
   const items = all.filter((i) => igAllowed(i.igHandle)).slice(0, Math.min(remaining, limit)).map((i) => ({ ...i, priority: PRIORITIES[i.rank] })); // allowlist = test mode
   return Response.json({ cap: IG_CAP, sentToday: sent, remaining, testMode: !!process.env.IG_ALLOWLIST, heldBack: all.length - items.length, items });
 }
+export const GET = logged(GETHandler);

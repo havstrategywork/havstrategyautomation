@@ -1,7 +1,8 @@
+import { logged } from "@/lib/logs";
 import { unauthorized } from "@/lib/auth";
 import { listCreators, upsertCreator } from "@/lib/queries";
 
-export async function GET(req: Request) {
+async function GETHandler(req: Request) {
   const bad = unauthorized(req); if (bad) return bad;
   const u = new URL(req.url).searchParams;
   return Response.json(
@@ -19,7 +20,7 @@ export async function GET(req: Request) {
 }
 
 // body: one creator or an array. Upserts by igHandle/email, so re-pushing is safe.
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   const bad = unauthorized(req); if (bad) return bad;
   const body = await req.json();
   const results = [];
@@ -29,3 +30,5 @@ export async function POST(req: Request) {
   }
   return Response.json(results);
 }
+export const GET = logged(GETHandler);
+export const POST = logged(POSTHandler);

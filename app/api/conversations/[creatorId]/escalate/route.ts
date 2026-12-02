@@ -1,10 +1,11 @@
+import { logged } from "@/lib/logs";
 import { ObjectId } from "mongodb";
 import { unauthorized } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { notify } from "@/lib/notify";
 
 // body: { reason }. Hands the thread to a human: Claude must stop replying; it shows under "Needs you" on /inbox.
-export async function POST(req: Request, { params }: { params: Promise<{ creatorId: string }> }) {
+async function POSTHandler(req: Request, { params }: { params: Promise<{ creatorId: string }> }) {
   const bad = unauthorized(req); if (bad) return bad;
   const { creatorId } = await params;
   const { reason } = await req.json().catch(() => ({ reason: "" }));
@@ -17,3 +18,4 @@ export async function POST(req: Request, { params }: { params: Promise<{ creator
 Open Inbox in the dashboard.`);
   return Response.json({ ok: true });
 }
+export const POST = logged(POSTHandler);

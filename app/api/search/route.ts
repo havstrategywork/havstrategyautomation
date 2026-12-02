@@ -1,3 +1,4 @@
+import { logged } from "@/lib/logs";
 import { ObjectId } from "mongodb";
 import { unauthorized } from "@/lib/auth";
 import { db, type Client } from "@/lib/db";
@@ -17,7 +18,7 @@ const list = (v: unknown) => [].concat((v ?? []) as never).map((s) => String(s).
  *
  * Hunt rule: if fewer than `strongCount` on-topic creators score ABOVE `strongScore`, `shortfall` > 0 and new creators must be hunted.
  */
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   const bad = unauthorized(req); if (bad) return bad;
   const b = await req.json();
   const { creators, clients } = await db();
@@ -68,3 +69,4 @@ export async function POST(req: Request) {
     nearMisses: ranked.filter((r) => r.onTopic && r.s < minScore && r.s >= minScore - 15).slice(0, 5).map(row), // on-topic but slightly below the bar: the requirement may be stricter than needed
   });
 }
+export const POST = logged(POSTHandler);

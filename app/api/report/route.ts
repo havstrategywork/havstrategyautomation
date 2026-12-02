@@ -1,3 +1,4 @@
+import { logged } from "@/lib/logs";
 import { ObjectId } from "mongodb";
 import { unauthorized } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -9,7 +10,7 @@ const istStart = (d: string) => new Date(`${d}T00:00:00+05:30`);
 const istDay = (t: Date) => new Date(t.getTime() + 5.5 * 36e5).toISOString().slice(0, 10);
 type Win = { from: Date; to: Date }; // from inclusive, to exclusive
 
-export async function GET(req: Request) {
+async function GETHandler(req: Request) {
   const bad = unauthorized(req); if (bad) return bad;
   const u = new URL(req.url).searchParams;
   const name = u.get("client") ?? "", from = u.get("from") ?? "", to = u.get("to") ?? "";
@@ -63,3 +64,4 @@ export async function GET(req: Request) {
     loggingGap: { paused: state?.paused ?? null, lastRun: state?.lastRun ?? null },
   });
 }
+export const GET = logged(GETHandler);

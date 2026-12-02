@@ -1,3 +1,4 @@
+import { logged } from "@/lib/logs";
 import { unauthorized } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { MAILBOXES, MAIL_STATUSES, MAIL_TEAMS, parseTeam, threadKey, type MailStatus } from "@/lib/mail";
@@ -5,7 +6,7 @@ import { MAILBOXES, MAIL_STATUSES, MAIL_TEAMS, parseTeam, threadKey, type MailSt
 // The email agent reports here (Bearer API_KEY), after every batch of threads and once more at the end of a run (the final one carries `run`). It never touches the Instagram run lock or pause switch.
 // POST { threads: [{ mailbox, email, subject, status, team? ("bd"|"hr", send it with every forward_draft), name?, category?, price?, note?, url?, followUpSent? }], run?: { ok, note } }
 //   Upserts by mailbox + sender email + subject; only the fields you send change. followUpSent:true adds 1 to the thread's follow-up count.
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   const bad = unauthorized(req); if (bad) return bad;
   const b = await req.json().catch(() => null);
   const items: Record<string, unknown>[] = Array.isArray(b?.threads) ? b.threads.slice(0, 100) : [];
@@ -42,10 +43,12 @@ export async function POST(req: Request) {
 }
 
 // Open conversations (what the agent is still waiting on), so it can decide about follow-ups. ?status=closed etc. also works.
-export async function GET(req: Request) {
+async function GETHandler(req: Request) {
   const bad = unauthorized(req); if (bad) return bad;
   const q = new URL(req.url).searchParams, s = q.get("status"), team = q.get("team");
   const filter = { ...(s ? { status: s as MailStatus } : { status: { $in: ["negotiating", "follow_up", "awaiting_sender"] as MailStatus[] } }), ...(team && team in MAIL_TEAMS && { team: team as "bd" | "hr" }) };
   const rows = await (await db()).mailThreads.find(filter).sort({ updatedAt: -1 }).limit(200).toArray();
   return Response.json({ threads: rows.map(({ _id, key, ...r }) => ({ id: String(_id), ...r })) });
 }
+export const POST = logged(POSTHandler);
+export const GET = logged(GETHandler);

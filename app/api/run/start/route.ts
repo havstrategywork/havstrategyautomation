@@ -1,3 +1,4 @@
+import { logged } from "@/lib/logs";
 import { randomUUID } from "node:crypto";
 import { unauthorized } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -5,7 +6,7 @@ import { controlState, LONG_RUN_TTL_MS, RUN_TTL_MS } from "@/lib/control";
 
 // Every scheduled run calls this FIRST. 423 = paused (stop, do nothing). 409 = another run is active (stop).
 // body: { kind: "outreach" | "briefs" }. One run at a time: they share one Instagram account and one Chrome.
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   const bad = unauthorized(req); if (bad) return bad;
   const { kind = "run" } = await req.json().catch(() => ({}));
   const st = await controlState();
@@ -28,3 +29,4 @@ export async function POST(req: Request) {
   }
   return Response.json({ runId: run.id });
 }
+export const POST = logged(POSTHandler);

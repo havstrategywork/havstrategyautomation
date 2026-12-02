@@ -1,9 +1,10 @@
+import { logged } from "@/lib/logs";
 import { ObjectId } from "mongodb";
 import { unauthorized } from "@/lib/auth";
 import { db, igAllowed } from "@/lib/db";
 
 // body: { ok: true } or { ok: false, error }
-export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function POSTHandler(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const bad = unauthorized(req); if (bad) return bad;
   const { id } = await params;
   const b = await req.json().catch(() => ({ ok: true }));
@@ -15,3 +16,4 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   await messages.updateOne({ _id: m._id }, { $set: b.ok ? { status: "sent", at: new Date() } : { status: "failed", error: b.error ?? "unknown" } });
   return Response.json({ ok: true });
 }
+export const POST = logged(POSTHandler);

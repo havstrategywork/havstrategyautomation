@@ -1,3 +1,4 @@
+import { logged } from "@/lib/logs";
 import { unauthorized } from "@/lib/auth";
 import { db, igAllowed } from "@/lib/db";
 import { PRIORITIES } from "@/lib/priority";
@@ -8,7 +9,7 @@ import { clientsFor, creatorRank, priorityRanks, threads } from "@/lib/threads";
  *               At most ?limit= (default 15): chats with a live conversation first, then whoever was read longest ago, so every creator is covered over a few runs.
  * ?view=pending threads where the creator spoke last and no human has taken over: these need a reply from Claude.
  */
-export async function GET(req: Request) {
+async function GETHandler(req: Request) {
   const bad = unauthorized(req); if (bad) return bad;
   const view = new URL(req.url).searchParams.get("view") ?? "pending";
 
@@ -53,3 +54,4 @@ export async function GET(req: Request) {
   out.sort((a, b) => a.rank - b.rank); // stable: high-priority campaigns' threads first, otherwise the order from threads()
   return Response.json(out);
 }
+export const GET = logged(GETHandler);
