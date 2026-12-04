@@ -1,8 +1,8 @@
 import { ObjectId } from "mongodb";
 import { db, type Creator } from "./db";
-import { score } from "./score";
 import { STATUSES, tierOf } from "./fields";
 import { cleanMoney } from "./money";
+import { queryCreators, type MatchMode, type QuerySort } from "./creatorQuery";
 
 export const handleOf = (s?: string) =>
   s?.trim().replace(/^https?:\/\/(www\.)?instagram\.com\//i, "").replace(/^@/, "").split(/[/?#]/)[0].toLowerCase() || undefined;
@@ -10,24 +10,55 @@ export const handleOf = (s?: string) =>
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const rx = (s: string, exact = false) => new RegExp(exact ? `^${esc(s)}$` : esc(s), "i");
 
-export async function listCreators(o: { clientId?: string; niche?: string; q?: string; minScore?: number; status?: string; tier?: string; page?: number; limit?: number }) {
+export type CreatorListOpts = {
+  clientId?: string;
+  niche?: string;
+  q?: string;
+  minScore?: number;
+  status?: string;
+  tier?: string;
+  matchMode?: MatchMode;
+  sort?: QuerySort;
+  seed?: string | number;
+  page?: number;
+  limit?: number;
+};
+
+export async function searchCreators(o: CreatorListOpts = {}) {
   const { creators, clients } = await db();
   const filter: Record<string, unknown> = {};
   if (o.niche) filter.niches = rx(o.niche, true);
   if (o.status) filter.status = o.status === "New" ? { $in: ["New", null] } : o.status;
-  if (o.q) filter.$or = ["name", "igHandle", "notes"].map((k) => ({ [k]: rx(o.q!) }));
   const [found, client] = await Promise.all([
-    creators.find(filter).limit(1000).toArray(),
+    creators.find(filter).toArray(),
     o.clientId && ObjectId.isValid(o.clientId) ? clients.findOne({ _id: new ObjectId(o.clientId) }) : null,
   ]);
-  const rows = found.filter((c) => !o.tier || tierOf(c.followers) === o.tier);
-  const out = rows.map((c) => ({ ...c, score: client ? score(c, client) : null }));
-  const sorted = client ? out.filter((c) => c.score! >= (o.minScore ?? 0)).sort((a, b) => b.score! - a.score!) : out;
-  if (o.page && o.limit) {
-    const start = (o.page - 1) * o.limit;
-    return sorted.slice(start, start + o.limit);
-  }
-  return sorted;
+  const res = queryCreators(found, {
+    q: o.q,
+    matchMode: o.matchMode,
+    status: o.status,
+    tier: o.tier,
+    niche: o.niche,
+    client,
+    minScore: o.minScore,
+    sort: o.sort,
+    seed: o.seed,
+  });
+  const mapped = res.matches.map((m) => ({
+    ...m.creator,
+    score: m.score,
+    relevance: m.relevance,
+    matchedIn: m.matchedIn,
+  }));
+  const items =
+    o.page && o.limit
+      ? mapped.slice((o.page - 1) * o.limit, (o.page - 1) * o.limit + o.limit)
+      : mapped;
+  return { total: mapped.length, parsed: res.parsed, sort: res.sort, seed: res.seed, items };
+}
+
+export async function listCreators(o: CreatorListOpts) {
+  return (await searchCreators(o)).items;
 }
 
 const STR = ["name", "phone", "contactSource", "igCategory", "location", "notes", "response", "outreachNotes"];

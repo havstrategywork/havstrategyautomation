@@ -23,6 +23,11 @@ for (const bad of ["//evil.com", "https://evil.com", "/users", "/onboarding-form
 // the account stays protected whatever its role says
 assert.ok(isFormAdminAccount({ username: FORM_ADMIN }) && isFormAdminAccount({ username: "x", email: FORM_ADMIN }) && !isFormAdminAccount({ username: "x", email: null }));
 console.log("roles ok");
-assert.ok(canView("admin", "/onboarding-responses") && !canView("outreach", "/onboarding-responses") && !canView("social", "/onboarding-responses") && !canView("mail", "/onboarding-responses/export"));
-assert.ok(canView("admin", "/onboarding-form") && !canView("outreach", "/onboarding-form") && !canView("social", "/onboarding-form") && !canView("mail", "/onboarding-form"));
-assert.ok(canView("admin", "/settings") && !canView("outreach", "/settings") && !canView("social", "/settings") && !canView("mail", "/settings"));
+assert.ok(canView("admin", "/onboarding-responses") && !canView("outreach", "/onboarding-responses") && !canView("social", "/onboarding-responses") && !canView("mail", "/onboarding-responses/export") && !canView("team", "/onboarding-responses"));
+assert.ok(canView("admin", "/teams") && !canView("outreach", "/teams") && !canView("social", "/teams") && !canView("mail", "/teams") && !canView("team", "/teams"));
+assert.ok(canView("admin", "/onboarding-form") && !canView("outreach", "/onboarding-form") && !canView("social", "/onboarding-form") && !canView("mail", "/onboarding-form") && !canView("team", "/onboarding-form"));
+assert.ok(canView("admin", "/settings") && !canView("outreach", "/settings") && !canView("social", "/settings") && !canView("mail", "/settings") && !canView("team", "/settings"));
+assert.equal(homeFor("team"), "/my-team");
+assert.ok(!hasApiKey("team"));
+assert.ok(canView("team", "/my-team") && canView("team", "/login/logout") && canView("outreach", "/my-team") && canView("mail", "/my-team") && canView("social", "/my-team"));
+assert.ok(!canView("team", "/") && !canView("team", "/creators") && !canView("team", "/mail") && !canView("team", "/social/reports") && !canView("team", "/users"));

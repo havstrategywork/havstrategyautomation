@@ -4,12 +4,13 @@ import { db } from "@/lib/db";
 import { notify } from "@/lib/notify";
 import { asked, validate } from "@/lib/onboarding";
 import { getForm } from "@/lib/onboardingForm";
-import { saveToSheet } from "@/lib/onboardingSheet";
+import { saveToSheet, sheetTarget } from "@/lib/onboardingSheet";
 import { pushToNotion } from "@/lib/notionBrief";
 
 // PUBLIC endpoint (the onboarding page posts here; no login, no Bearer key). So it is defensive: size cap, honeypot, per-IP limit, strict validation.
-// Answers go straight to the Google Sheet and are NOT saved in our database. The client is told "received" only after Google has taken the row;
-// if it fails, nothing is kept here and their draft stays in their browser to send again. All we keep is a hashed address and a time for an hour (rate limit).
+// Full answers go straight to the Google Sheet (and Notion brief) and are NOT saved in our database; only lightweight submission metadata
+// (contact, company, chosen services, sheet/Notion links, assigned team) is saved in `onboardingSubmissions` so admins can assign a team.
+// The client is told "received" only after Google has taken the row; if it fails, nothing is kept here and their draft stays in their browser.
 const MAX_BYTES = 200_000, PER_HOUR = 5;
 
 export async function POST(req: Request) {
@@ -29,7 +30,7 @@ export async function POST(req: Request) {
 
   const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
   const ipHash = createHash("sha256").update(`${process.env.API_KEY ?? ""}|${ip}`).digest("hex").slice(0, 24); // not stored in clear
-  const { onboardingHits } = await db();
+  const { onboardingHits, onboardingSubmissions } = await db();
   const at = new Date();
   const { insertedId } = await onboardingHits.insertOne({ ipHash, at }); // take the slot first, so parallel requests can't all slip under the limit
   const release = () => onboardingHits.deleteOne({ _id: insertedId });
@@ -48,8 +49,20 @@ export async function POST(req: Request) {
     after(() => notify("Onboarding form is not reaching the Google Sheet", reason));
     return Response.json({ error: "We couldn't send your answers just now. They are saved in this browser, so please try again in a few minutes." }, { status: 502 });
   }
+  const target = await sheetTarget().catch(() => null);
+  const { insertedId: subId } = await onboardingSubmissions.insertOne({
+    at,
+    name: v.answers.name,
+    email: v.answers.email,
+    company: v.answers.company,
+    services: v.services,
+    ...(target?.url && { sheetUrl: target.url }),
+  });
   after(async () => {
-    await pushToNotion(submission);
+    const notionUrl = await pushToNotion(submission);
+    if (notionUrl) {
+      await onboardingSubmissions.updateOne({ _id: subId }, { $set: { notionUrl } }).catch(() => {});
+    }
     await notify(`New onboarding: ${v.answers.company}`, `${v.answers.name} (${v.answers.email}) · ${v.services.join(", ")}`);
   });
   return Response.json({ ok: true });

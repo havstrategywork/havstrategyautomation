@@ -55,14 +55,16 @@ export function briefBlocks(services: ServiceId[], a: Record<string, string>): B
 export const briefTitle = (a: Record<string, string>, at: Date) => `${a.company || a.name || "New client"} — ${at.toISOString().slice(0, 10)}`;
 
 /** Never throws: the answers are already in the Google Sheet, so a Notion outage only costs the brief page (the team is told). */
-export async function pushToNotion({ at, services, answers }: { at: Date; services: string[]; answers: Record<string, string> }) {
+export async function pushToNotion({ at, services, answers }: { at: Date; services: string[]; answers: Record<string, string> }): Promise<string | null> {
   try {
     const target = await briefTarget();
-    if (!target) return;
-    await createBriefPage(target.id, briefTitle(answers, at), briefBlocks(services as ServiceId[], answers));
+    if (!target) return null;
+    const page = await createBriefPage(target.id, briefTitle(answers, at), briefBlocks(services as ServiceId[], answers));
+    return page.url ?? null;
   } catch (e) {
     const reason = (e as Error).message.slice(0, 300);
     console.error("onboarding: the Notion brief was not created:", reason);
     await notify(`Notion brief not created: ${answers.company}`, reason);
+    return null;
   }
 }

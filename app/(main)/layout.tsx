@@ -6,6 +6,7 @@ import { Icon } from "@/components/ui";
 import { navFor } from "@/lib/nav";
 import { BriefChat, MuiProviders } from "@/components/SignedInOnly";
 import ThemeSync from "@/components/ThemeSync";
+import { db } from "@/lib/db";
 import { currentUser } from "@/lib/session";
 import { canView, FORM_EDITOR, hasApiKey, hubRoleOf, isFormAdmin } from "@/lib/roles";
 
@@ -18,6 +19,9 @@ export const metadata = { title: "Havstrategy · Outreach", icons: { icon: "/hav
 
 export default async function Layout({ children }: { children: React.ReactNode }) {
   const user = await currentUser(); // no session = bare page (the proxy only lets /login through)
+  const inTeam = user
+    ? user.role === "team" || !!(await (await db()).teams.findOne({ "members.userId": user.id }, { projection: { _id: 1 } }))
+    : false;
   return (
     <html lang="en" suppressHydrationWarning className={`${sans.variable} ${mono.variable} ${display.variable}`}>
       <head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
@@ -29,7 +33,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
             <aside className="side">
               <div className="brand"><div className="logo"><img src="/havstrategy-logo.png" alt="HavStrategy logo" width={34} height={34} /></div><div><b>Havstrategy</b><span>Creator outreach</span></div></div>
               <nav aria-label="Main">
-                {navFor((href) => (href === FORM_EDITOR ? isFormAdmin(user) : canView(user.role, href)), hubRoleOf(user.role)).map((g) => (
+                {navFor((href) => (href === FORM_EDITOR ? isFormAdmin(user) : href === "/my-team" ? inTeam : canView(user.role, href)), hubRoleOf(user.role)).map((g) => (
                   <div key={g.group} className="nav-group">
                     <div className="nav-label">{g.group}</div>
                     {g.items.map(({ href, label, icon }) => <NavLink key={href} href={href}><Icon name={icon} /><span>{label}</span></NavLink>)}

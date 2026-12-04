@@ -10,7 +10,13 @@ import Select from "@/components/mui/Select";
 
 export const dynamic = "force-dynamic";
 
-const ABOUT: Record<Role, string> = { admin: "Everything, and manages logins", outreach: "Creators, clients, campaigns, inbox (no Email, Social or Users)", mail: "Email dashboard only", social: "Social media team: reports and chat bots (no org management)" };
+const ABOUT: Record<Role, string> = {
+  admin: "Everything, and manages logins",
+  outreach: "Creators, clients, campaigns, inbox (no Email, Social or Users)",
+  mail: "Email dashboard only",
+  social: "Social media team: reports and chat bots (no org management)",
+  team: "Team member: views onboarding forms assigned to their team",
+};
 
 // Every action re-checks the role: the proxy already blocks the page, but a server action must never trust that alone.
 async function admin() {
@@ -61,13 +67,19 @@ async function resetPw(f: FormData) {
 async function remove(f: FormData) {
   "use server";
   const me = await admin();
-  const id = new ObjectId(String(f.get("id"))), { users, sessions } = await db(), u = await users.findOne({ _id: id });
+  const id = new ObjectId(String(f.get("id"))), { users, sessions, teams } = await db(), u = await users.findOne({ _id: id });
   if (!u) return done("No such user.");
   if (String(id) === String(me.id)) return done("You can't delete yourself.");
   if (isFormAdminAccount(u)) return done(FORM_ADMIN_LOCKED);
   if (roleOf(u.role) === "admin" && !(await adminsLeft(id))) return done("Keep at least one admin.");
   await users.deleteOne({ _id: id }); await sessions.deleteMany({ userId: id });
-  revalidatePath("/users"); done(`Deleted ${u.username}.`);
+  for (const t of await teams.find({ "members.userId": id }).toArray()) {
+    await teams.updateOne(
+      { _id: t._id },
+      { $set: { updatedAt: new Date(), members: t.members.map((m) => (String(m.userId) === String(id) ? { id: m.id, name: m.name, addedAt: m.addedAt } : m)) } },
+    );
+  }
+  revalidatePath("/users"); revalidatePath("/teams"); done(`Deleted ${u.username}.`);
 }
 
 export default async function Users({ searchParams }: { searchParams: Promise<{ m?: string }> }) {

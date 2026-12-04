@@ -2,7 +2,7 @@ import { MongoClient, ObjectId } from "mongodb";
 import type { Role } from "./roles";
 import type { MailStatus } from "./mail";
 import type { BotEdge, BotNode, Vars } from "./botflow";
-import type { Step } from "./onboarding";
+import type { ServiceId, Step } from "./onboarding";
 
 export type Creator = {
   _id?: ObjectId;
@@ -125,9 +125,30 @@ export type BriefDoc = {
 };
 
 // Dashboard login. Passwords are scrypt hashes; sessions store only a SHA-256 of the cookie token, so a DB leak can't be replayed.
-export type User = { _id?: ObjectId; username: string; email?: string; role?: Role; passwordHash: string; passwordChangedAt?: Date; fails?: number; lockCount?: number; lockedUntil?: Date; createdAt: Date };
+export type User = { _id?: ObjectId; username: string; name?: string; email?: string; role?: Role; passwordHash: string; passwordChangedAt?: Date; fails?: number; lockCount?: number; lockedUntil?: Date; createdAt: Date };
 export type Session = { _id?: ObjectId; tokenHash: string; userId: ObjectId; createdAt: Date; lastSeen: Date; expiresAt: Date; ip?: string; ua?: string };
 export type LoginAttempt = { _id: string; n: number; resetAt: Date }; // per-IP failed-login counter, expires by itself
+
+// Agency teams managed by admins (/teams). Each member can be assigned a dashboard login (users._id).
+export type TeamMember = { id: string; name: string; userId?: ObjectId; addedAt: Date };
+export type Team = { _id?: ObjectId; name: string; nameLower: string; description?: string; members: TeamMember[]; createdAt: Date; updatedAt: Date; createdBy: string };
+
+// Metadata-only record of a public onboarding form submission (/onboarding -> /onboarding-responses).
+// Full answers live only in the Google Sheet / Notion brief; MongoDB keeps just enough to list submissions and assign a team.
+export type OnboardingSubmission = {
+  _id?: ObjectId;
+  at: Date;
+  name: string;
+  email: string;
+  company: string;
+  services: ServiceId[];
+  sheetUrl?: string;
+  notionUrl?: string;
+  assignedTeamId?: ObjectId;
+  assignedTeamName?: string;
+  assignedAt?: Date;
+  assignedBy?: string;
+};
 
 // Email agent records: one row per conversation (see lib/mail.ts), plus one per finished run.
 export type MailThread = {
@@ -183,6 +204,10 @@ async function setupIndexes(d: ReturnType<MongoClient["db"]>) {
   await d.collection("onboardingHits").createIndex({ ipHash: 1, at: 1 });
   await d.collection("logs").createIndex({ at: 1 }, { expireAfterSeconds: 30 * 24 * 3600 });
   await d.collection("logs").createIndex({ env: 1, at: -1 });
+  await d.collection("teams").createIndex({ nameLower: 1 }, { unique: true });
+  await d.collection("teams").createIndex({ "members.userId": 1 });
+  await d.collection("onboardingSubmissions").createIndex({ at: -1 });
+  await d.collection("onboardingSubmissions").createIndex({ assignedTeamId: 1, at: -1 });
 }
 
 export async function db() {
@@ -198,6 +223,8 @@ export async function db() {
     users: d.collection<User>("users"),
     sessions: d.collection<Session>("sessions"),
     loginAttempts: d.collection<LoginAttempt>("loginAttempts"),
+    teams: d.collection<Team>("teams"),
+    onboardingSubmissions: d.collection<OnboardingSubmission>("onboardingSubmissions"),
     briefs: d.collection<BriefDoc>("briefs"),
     dealBatches: d.collection<DealBatch>("dealBatches"),
     mailThreads: d.collection<MailThread>("mailThreads"),
