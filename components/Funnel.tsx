@@ -12,30 +12,42 @@ export default function Funnel({ stages }: { stages: FunnelStage[] }) {
   const active = stages.find((s) => s.key === open) ?? null;
 
   return (
-    <div className="funnel">
-      <div className="funnel-row">
-        {stages.map((s, i) => (
-          <div className="funnel-item" key={s.key}>
-            {i > 0 && (
-              <div className="funnel-conn">
-                <Icon name="arrow" size={16} />
-              </div>
-            )}
+    <section className="dash-sec" aria-label="Outreach funnel">
+      <div className="dash-sec-head">
+        <h2>Outreach funnel</h2>
+        <span className="small muted">Click any stage to inspect records</span>
+      </div>
+      <div className="funnel-grid">
+        {stages.map((s, i) => {
+          const isOpen = open === s.key;
+          return (
             <button
               type="button"
-              className={`funnel-stage${open === s.key ? " active" : ""}`}
-              aria-pressed={open === s.key}
-              onClick={() => setOpen(open === s.key ? null : s.key)}
+              key={s.key}
+              className={`dash-tile${isOpen ? " active" : ""}`}
+              aria-pressed={isOpen}
+              onClick={() => setOpen(isOpen ? null : s.key)}
             >
-              <span className="ico"><Icon name={s.icon} /></span>
-              <div className="funnel-num">{s.count.toLocaleString("en-IN")}</div>
-              <div className="funnel-label">{s.label}</div>
+              <div className="dash-tile-top">
+                <span className="ico"><Icon name={s.icon} /></span>
+                <span className="dash-step-num">{String(i + 1).padStart(2, "0")}</span>
+              </div>
+              <div className="dash-tile-num">{s.count.toLocaleString("en-IN")}</div>
+              <div className="dash-tile-label">{s.label}</div>
             </button>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
-      {active && <DrillPanel title={active.label} count={active.count} items={active.items} emptyText={active.emptyText} />}
-    </div>
+      {active && (
+        <DrillPanel
+          title={active.label}
+          count={active.count}
+          items={active.items}
+          emptyText={active.emptyText}
+          onClose={() => setOpen(null)}
+        />
+      )}
+    </section>
   );
 }

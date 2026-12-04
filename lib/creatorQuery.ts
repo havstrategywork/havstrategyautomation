@@ -270,7 +270,7 @@ export function matchCreator(
     let bestWeight = 0;
     for (const f of fields) {
       if (!f.text) continue;
-      if (f.text.includes(term)) {
+      if (f.text.includes(term) || (term.length >= 5 && f.text.replace(/\s+/g, "").includes(term))) {
         matchedIn.add(f.label);
         const exact = f.label === "handle" ? f.text === term : f.tags ? f.tags.includes(term) : false;
         bestWeight = Math.max(bestWeight, exact ? f.weight * 1.25 : f.weight);
