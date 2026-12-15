@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { requireCronSecret } from "@/lib/access/api/cron-guard";
 import { graphGet } from "@/lib/access/integrations/meta/graph-client";
 import { notify } from "@/lib/notify";
-import { parseStores, shopifyCounts, storeFor } from "@/lib/shopify";
 import { SALES_OBJECTIVES, summaryMessage, toBrand, type Brand, type Insight } from "@/lib/adsReport";
 
 // cron-job.org hits this with `Authorization: Bearer $CRON_SECRET`.
@@ -45,26 +44,11 @@ export async function GET(req: Request) {
     brands.push(toBrand(a, r.data?.data[0], fallback));
   }
 
-  // Shopify orders/checkouts per brand. Anything that cannot be fetched is skipped AND reported in the Slack message (and via notify for real errors).
-  const notes: string[] = [], shopErrors: string[] = [];
-  const stores = parseStores(process.env.SHOPIFY_STORES);
-  if (!process.env.SHOPIFY_CLIENT_ID || !process.env.SHOPIFY_CLIENT_SECRET || !stores.length) {
-    notes.push("not connected (set SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET and SHOPIFY_STORES), Shopify columns skipped");
-  } else {
-    for (const b of brands.filter((x) => x.spend > 0)) {
-      const shop = storeFor(stores, b.name);
-      if (!shop) { notes.push(`${b.name}: no store in SHOPIFY_STORES`); continue; }
-      try { b.shopify = await shopifyCounts(shop, b.date, b.to); }
-      catch (e) { const why = `${b.name}: ${e instanceof Error ? e.message : "failed"}`; notes.push(why); shopErrors.push(why); }
-    }
-  }
-
-  const msg = summaryMessage(brands, weekly ? "weekly" : "daily", notes);
-  if (new URL(req.url).searchParams.has("dry")) return NextResponse.json({ msg, brands, failed, shopifyNotes: notes });
+  const msg = summaryMessage(brands, weekly ? "weekly" : "daily");
+  if (new URL(req.url).searchParams.has("dry")) return NextResponse.json({ msg, brands, failed });
   const res = await fetch(hook, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(msg), signal: AbortSignal.timeout(10_000) }).catch(() => null);
   if (!res?.ok) failed.push(`Slack ${res?.status ?? "unreachable"}`);
 
   if (failed.length) await notify("Meta ads report: some accounts failed", failed.join("\n"));
-  if (shopErrors.length) await notify("Meta ads report: Shopify failed for some brands", shopErrors.join("\n"));
-  return NextResponse.json({ ok: !failed.length, brands: brands.length, failed, shopify: notes }, { status: failed.length ? 502 : 200 });
+  return NextResponse.json({ ok: !failed.length, brands: brands.length, failed }, { status: failed.length ? 502 : 200 });
 }

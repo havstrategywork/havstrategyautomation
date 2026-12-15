@@ -97,9 +97,7 @@ export function slackMessage(r: Report) {
 }
 
 // ---- Compact view: one row per brand (ad account), seven numbers each. This is what the cron route posts. ----
-export type Brand = { name: string; currency: string; date: string; to: string; spend: number; reach: number; frequency: number; atc: number; checkouts: number; purchases: number; outCtr: number;
-  shopify?: { orders: number; checkouts: number }; // from the brand's Shopify store; absent when Shopify is not connected or failed for this brand
-};
+export type Brand = { name: string; currency: string; date: string; to: string; spend: number; reach: number; frequency: number; atc: number; checkouts: number; purchases: number; outCtr: number };
 
 /** Meta campaign objectives that count as "Sales" (the newer OUTCOME_SALES plus the two legacy ones that old campaigns still carry). */
 export const SALES_OBJECTIVES = new Set(["OUTCOME_SALES", "CONVERSIONS", "PRODUCT_CATALOG_SALES"]);
@@ -113,8 +111,7 @@ export function toBrand(acct: { name: string; currency: string }, t: Insight | u
   };
 }
 
-/** `notes` = why Shopify numbers are missing (not connected, a store failed, ...); they are printed under the table, never dropped silently. */
-export function summaryMessage(brands: Brand[], kind: "daily" | "weekly" = "daily", notes: string[] = []) {
+export function summaryMessage(brands: Brand[], kind: "daily" | "weekly" = "daily") {
   const title = `Seore Meta Ads: ${kind} report · Sales campaigns`;
   const day = (s: string, weekday = true) => {
     const d = new Date(`${s}T00:00:00Z`), u = { timeZone: "UTC" } as const;
@@ -134,19 +131,17 @@ export function summaryMessage(brands: Brand[], kind: "daily" | "weekly" = "dail
   if (!live.length) return { text: `${title} - no Sales-campaign delivery ${when}`, blocks: [...head, ...idleNote] };
 
   const sym = (c: string) => new Intl.NumberFormat("en", { style: "currency", currency: c }).formatToParts(0).find((p) => p.type === "currency")?.value ?? c;
-  const shop = live.some((b) => b.shopify); // Shopify columns only when at least one brand has Shopify numbers; a brand without them shows "–"
   const table = [
-    ["Brand", "Spend", "Reach", "Freq.", "ATC", "Checkouts", "Purchases", ...(shop ? ["Shopify chk", "Shopify orders"] : []), "Outbound CTR"],
+    ["Brand", "Spend", "Reach", "Freq.", "ATC", "Checkouts", "Purchases", "Outbound CTR"],
     ...live.map((b) => [
       b.name.length > 28 ? `${b.name.slice(0, 27)}…` : b.name, sym(b.currency) + n2(b.spend), n0(b.reach), n2(b.frequency), n0(b.atc), n0(b.checkouts), n0(b.purchases),
-      ...(shop ? [b.shopify ? n0(b.shopify.checkouts) : "–", b.shopify ? n0(b.shopify.orders) : "–"] : []), pct(b.outCtr),
+      pct(b.outCtr),
     ]),
   ];
-  const shopNote = notes.length ? [{ type: "context", elements: [{ type: "mrkdwn", text: `⚠️ Shopify: ${notes.join(" · ")}` }] }] : [];
   const w = table[0].map((_, c) => Math.max(...table.map((row) => row[c].length)));
   const grid = table.map((row) => row.map((v, c) => (c ? v.padStart(w[c]) : v.padEnd(w[c]))).join("  ")).join("\n");
   return {
     text: `${title} - ${when}: ${live.length} accounts delivering`,
-    blocks: [...head, { type: "section", text: { type: "mrkdwn", text: `\`\`\`${grid}\`\`\`` } }, ...shopNote, ...idleNote],
+    blocks: [...head, { type: "section", text: { type: "mrkdwn", text: `\`\`\`${grid}\`\`\`` } }, ...idleNote],
   };
 }

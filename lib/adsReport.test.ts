@@ -1,7 +1,6 @@
 // Fixture = the numbers in the daily-report screenshot. Run: node --experimental-strip-types lib/adsReport.test.ts
 import assert from "node:assert/strict";
 import { slackMessage, summaryMessage, toBrand, toReport, type Insight } from "./adsReport.ts";
-import { dayStart, parseStores, storeFor } from "./shopify.ts";
 
 const ad = (ad_name: string, spend: string, impressions: string, link: string, clicks: string, lpv: number, atc: number, chk = atc): Insight => ({
   ad_name, spend, impressions, inline_link_clicks: link, clicks,
@@ -39,21 +38,5 @@ for (const want of ["daily report · Sales campaigns", "Sun 13 Dec 2026 · 1 of 
 const wk = JSON.stringify(summaryMessage([toBrand({ name: "Idle", currency: "INR" }, undefined, "2026-12-13"), toBrand({ name: "Live", currency: "INR" }, { ...live, date_start: "2026-12-07", date_stop: "2026-12-13" }, "2026-12-13")], "weekly"));
 for (const want of ["weekly report · Sales campaigns", "Mon 7 Dec – Sun 13 Dec 2026"]) assert.ok(wk.includes(want), `weekly missing: ${want}`);
 assert.ok(JSON.stringify(summaryMessage([toBrand({ name: "Idle", currency: "INR" }, undefined, "2026-12-13")])).includes("no Sales-campaign delivery"));
-
-// Shopify: columns appear only when some brand has numbers; a brand without them shows a dash; every skip is explained in a note
-const A = toBrand({ name: "Auroki- New ad account", currency: "INR" }, live, "2026-12-13"), B = toBrand({ name: "Koal Cosmetics Ad Account", currency: "INR" }, live, "2026-12-13");
-A.shopify = { orders: 7, checkouts: 19 };
-const sh = JSON.stringify(summaryMessage([A, B], "daily", ["Koal Cosmetics Ad Account: token request failed (HTTP 400)"]));
-for (const want of ["Shopify chk", "Shopify orders", "  19", "–", "⚠️ Shopify: Koal Cosmetics Ad Account: token request failed (HTTP 400)"]) assert.ok(sh.includes(want), `shopify missing: ${want}`);
-const none = JSON.stringify(summaryMessage([toBrand({ name: "Auroki", currency: "INR" }, live, "2026-12-13")], "daily", ["not connected (set SHOPIFY_CLIENT_ID)"]));
-assert.ok(!none.includes("Shopify chk") && none.includes("⚠️ Shopify: not connected"), "no columns when Shopify is not connected, but the reason is shown");
-
-assert.deepEqual(parseStores("Veda Luxe=nixym0-c1, michri = 7542a5 ,bad,x=,auroki=auroki.myshopify.com"), [["veda luxe", "nixym0-c1.myshopify.com"], ["michri", "7542a5.myshopify.com"], ["auroki", "auroki.myshopify.com"]]);
-const st = parseStores("koal=chznma-hd,veda luxe=nixym0-c1");
-assert.equal(storeFor(st, "IN- 01 Veda Luxe "), "nixym0-c1.myshopify.com");
-assert.equal(storeFor(st, "Michri India"), undefined);
-assert.equal(dayStart("2026-12-13", "Asia/Kolkata"), "2026-12-13T00:00:00+05:30");
-assert.equal(dayStart("2026-12-13", "America/New_York"), "2026-12-13T00:00:00-05:00");
-assert.equal(dayStart("2026-12-13", "UTC"), "2026-12-13T00:00:00+00:00");
 
 console.log("adsReport ok");
