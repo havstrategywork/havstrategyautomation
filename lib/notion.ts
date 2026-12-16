@@ -4,14 +4,14 @@
 // Connections > add the integration) — an API token alone can't see or write any page until it's shared.
 const VERSION = "2026-03-11";
 
-function headers() {
-  const key = process.env.NOTION_API_KEY;
-  if (!key) throw new Error("NOTION_API_KEY is not set (Notion integration secret); see .env.example");
-  return { Authorization: `Bearer ${key}`, "Notion-Version": VERSION, "Content-Type": "application/json" };
+function headers(version = VERSION, envKey = "NOTION_API_KEY") {
+  const key = process.env[envKey];
+  if (!key) throw new Error(`${envKey} is not set (Notion integration secret); see .env.example`);
+  return { Authorization: `Bearer ${key}`, "Notion-Version": version, "Content-Type": "application/json" };
 }
 
-async function call(path: string, method: string, body?: unknown) {
-  const r = await fetch(`https://api.notion.com/v1${path}`, { method, headers: headers(), body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000) });
+async function call(path: string, method: string, body?: unknown, version?: string, envKey?: string) {
+  const r = await fetch(`https://api.notion.com/v1${path}`, { method, headers: headers(version, envKey), body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`Notion API ${r.status}: ${j.message ?? "request failed"}`);
   return j;
@@ -58,3 +58,8 @@ export async function createBriefPage(parentId: string, title: string, blocks: B
   for (let i = 100; i < blocks.length; i += 100) await call(`/blocks/${r.id}/children`, "PATCH", { children: blocks.slice(i, i + 100) });
   return { id: r.id, url: r.url };
 }
+
+/** Raw call for the team-sync job (lib/teamSync.ts), using its own integration (NOTION_TEAM_KEY, falling back to NOTION_API_KEY).
+ *  Pinned to the 2022-06-28 API so plain database ids work for query/create. */
+export const notionApi = (path: string, method: string, body?: unknown) =>
+  call(path, method, body, "2022-06-28", process.env.NOTION_TEAM_KEY ? "NOTION_TEAM_KEY" : "NOTION_API_KEY");

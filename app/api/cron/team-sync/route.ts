@@ -1,0 +1,25 @@
+import { NextResponse } from "next/server";
+import { requireCronSecret } from "@/lib/access/api/cron-guard";
+import { notify } from "@/lib/notify";
+import { parseConfig } from "@/lib/teamSync";
+import { newReport, syncMoms, syncSlack, weeklyChecklists } from "@/lib/teamSyncRun";
+
+// cron-job.org hits this with `Authorization: Bearer $CRON_SECRET`.
+//   ?job=sync    (default; every 15-30 min) Slack channels -> brand logs + "todo:" tasks, new MoM action items -> tasks
+//   ?only=<project name> limits a sync to one project (for testing)
+//   ?job=weekly  (Mondays 9:00 IST)         the weekly checklist for every team member
+export const maxDuration = 60; // seconds; the sync stops itself at ~50s and the next run carries on (per-message cursors)
+
+export async function GET(req: Request) {
+  const denied = requireCronSecret(req);
+  if (denied) return denied;
+  let cfg;
+  try { cfg = parseConfig(process.env.TEAM_SYNC_CONFIG); } catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 503 }); }
+  const out = newReport();
+  if (new URL(req.url).searchParams.get("job") === "weekly") await weeklyChecklists(cfg, out);
+  else { const only = new URL(req.url).searchParams.get("only") ?? undefined; // ?only=Veda%20Luxe: test one project
+    await syncSlack(cfg, out, only); await syncMoms(cfg, out, only); }
+  if (out.errors.length) await notify("Team sync: some steps failed", out.errors.join("\n"));
+  if (out.unassigned.length) await notify("Team sync: tasks with no owner", out.unassigned.join("\n"));
+  return NextResponse.json({ ok: !out.errors.length, ...out }, { status: out.errors.length ? 502 : 200 });
+}
