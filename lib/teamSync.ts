@@ -109,7 +109,8 @@ export function slackMomItems(text: string): string[] {
     return { type: box ? "to_do" : bullet ? "bulleted_list_item" : "paragraph", text: box ? bare : t };
   }));
   // a MoM with no "Action items" section (sections like "1. SCOPE", "2. PLAN"): its bullets that say somebody will do something; the AI / rules then pick ours
-  if (items.length || !/minutes of (the )?meeting|\bmom\b/i.test(text.slice(0, 200))) return items;
+  if (items.length) return items.filter((l) => !/^(\d+[.)]\s*)?(immediate\s+)?(action\s*items?|next\s*steps?)\b.{0,25}$/i.test(l)); // drop heading-like lines
+  if (!/minutes of (the )?meeting|\bmom\b/i.test(text.slice(0, 200))) return items;
   return [...new Set(lines.filter((l) => BUL.test(l)).map((l) => l.replace(BUL, "").trim()).filter((l) => l.length > 15 && CUE.test(l)))].slice(0, 30);
 }
 

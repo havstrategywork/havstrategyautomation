@@ -123,6 +123,7 @@ async function logMessage(logDb: string, text: string, sender: string, link: str
 
 // ---- 1. Slack channels -> each brand's log (every CLIENT message, replies and files included; team messages are not logged) + 📝 / todo: tasks ----
 type Msg = { ts: string; thread_ts?: string; user?: string; bot_id?: string; subtype?: string; text?: string; files?: { name?: string }[]; reply_count?: number; latest_reply?: string; reactions?: { name: string; users?: string[] }[] };
+const istMidnight = () => { const d = new Date(Date.now() + 5.5 * 3600e3); d.setUTCHours(0, 0, 0, 0); return (+d - 5.5 * 3600e3) / 1000; }; // Slack MoMs: only today's, never older chat
 const human = (m: Msg) => m.user && !m.bot_id && [undefined, "file_share", "thread_broadcast"].includes(m.subtype) && messageText(m);
 
 export async function syncSlack(cfg: Config, out: Report, only?: string, deadline = Date.now() + 50_000, bf = false) {
@@ -173,7 +174,7 @@ export async function syncSlack(cfg: Config, out: Report, only?: string, deadlin
         if (Date.now() > deadline) { out.skipped.push(`${p.name}: out of time, next run continues`); break; }
         const fresh = +m.ts > +seen, wanted = bf ? [] : [...new Set(reactors(m.reactions, REACT))], text = messageText(m);
         const t = fresh && !bf ? parseTodo(text) : null;
-        const mom = !bf && team.has(m.user!) && +m.ts > Date.now() / 1000 - RESCAN_DAYS * 86400 ? slackMomItems(text) : []; // a MoM the team posted in the channel
+        const mom = !bf && team.has(m.user!) && +m.ts > istMidnight() ? slackMomItems(text) : []; // a MoM the team posted in the channel
         if (!fresh && !wanted.length && !mom.length) continue; // old message nobody reacted to: nothing to do
         const reply = !!m.thread_ts && m.thread_ts !== m.ts;
         const link = `${base}/archives/${ch}/p${m.ts.replace(".", "")}${reply ? `?thread_ts=${m.thread_ts}&cid=${ch}` : ""}`;
