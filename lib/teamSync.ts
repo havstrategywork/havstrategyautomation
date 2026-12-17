@@ -102,11 +102,15 @@ export function actionItems(blocks: SimpleBlock[]): string[] {
 /** A MoM posted as a Slack message (by the team): its action items, found the same way as on a Notion page. Slack bullets/bold are stripped. */
 export function slackMomItems(text: string): string[] {
   const BUL = /^\s*(?:[-•*▪◦]|\d+[.)])\s+/, BOX = /^(\[ \]|☐|:white_large_square:)\s*/;
-  return actionItems(text.split("\n").map((raw): SimpleBlock => {
+  const lines = text.split("\n"), CUE = /\b(will|shall|should|must|agreed|needs? to|asked (?:that|for)|action)\b|\bto (?:share|send|give|provide|set up|handle|prepare|create|submit|confirm|review|suggest|follow|check)\b/i;
+  const items = actionItems(lines.map((raw): SimpleBlock => {
     const bullet = BUL.test(raw), t = raw.replace(BUL, "").trim(), box = BOX.test(t), bare = t.replace(BOX, "").replace(/^[*_]+|[*_:]+$/g, "").trim();
     if (!bullet && !box && /^(action\s*items?|next\s*steps?|follow[- ]?ups?)$/i.test(bare)) return { type: "heading_3", text: bare };
     return { type: box ? "to_do" : bullet ? "bulleted_list_item" : "paragraph", text: box ? bare : t };
   }));
+  // a MoM with no "Action items" section (sections like "1. SCOPE", "2. PLAN"): its bullets that say somebody will do something; the AI / rules then pick ours
+  if (items.length || !/minutes of (the )?meeting|\bmom\b/i.test(text.slice(0, 200))) return items;
+  return [...new Set(lines.filter((l) => BUL.test(l)).map((l) => l.replace(BUL, "").trim()).filter((l) => l.length > 15 && CUE.test(l)))].slice(0, 30);
 }
 
 type StatusDef = { options: { id: string; name: string }[]; groups: { name: string; option_ids: string[] }[] };

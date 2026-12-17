@@ -106,6 +106,7 @@ assert.equal(normalizeAi({ items: [{ i: 1, ours: true, title: "x" }] }, L, [], R
 assert.deepEqual(parseAiLines("Y|Send deck|Shreya|graphic\nnoise\nn|Share logins | and keys|-|-", 0).items.map((x) => [x.i, x.ours, x.title, x.assignee, x.role]), [[1, true, "Send deck", "Shreya", "graphic"], [2, false, "Share logins|and keys", undefined, undefined]]);
 assert.equal(normalizeAi("nope", L, [], R), null);
 assert.deepEqual(parseMomItem("Agency to share the portfolio", names, "Shreya")?.owners, ["Shreya"]);
+assert.deepEqual(slackMomItems("MINUTES OF MEETING (MoM)\n1. PLAN\n• Akshit will share the creator sheet.\n• Anchor creator: 1, about 70K followers.\n• Irina to give short feedback on 5-10 profiles"), ["Akshit will share the creator sheet.", "Irina to give short feedback on 5-10 profiles"]);
 assert.deepEqual(slackMomItems("*MoM – Geltek*\nDiscussed pricing\n*Action Items*\n• Aryan to design the banner\n• [ ] Mayank to fix the site\n- Client to share logo"), ["Aryan to design the banner", "Mayank to fix the site", "Client to share logo"]);
 assert.deepEqual(slackMomItems("hey, ok thanks"), []);
 console.log("teamSync ok");
