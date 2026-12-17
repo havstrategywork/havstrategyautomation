@@ -61,3 +61,18 @@ Y = the agency does it, N = the client or a third party does. title: verb first,
   }
   return all;
 }
+
+/** Per client message: is it feedback on the design/video/creative the agency just shared (Y) or something else (N)? One call, one letter per line;
+ *  null if the AI is off or the reply can't be trusted (the caller then skips those messages rather than guess). */
+export async function creativeFeedback(texts: string[]): Promise<boolean[] | null> {
+  if (!aiOn() || !texts.length) return null;
+  const base = (process.env.AI_BASE_URL ?? "https://api.groq.com/openai/v1").replace(/\/$/, "");
+  const system = "A designer/editor just shared creatives (designs, videos) with a client. For each numbered client message answer Y if it is feedback, approval, change request or comment on those creatives, N if it is about anything else (meetings, billing, products, chit-chat). Output only one letter per line, in order.";
+  const r = await fetch(`${base}/chat/completions`, {
+    method: "POST", headers: { Authorization: `Bearer ${process.env.AI_API_KEY}`, "Content-Type": "application/json" }, signal: AbortSignal.timeout(25000),
+    body: JSON.stringify({ model: process.env.AI_MODEL ?? "openai/gpt-oss-20b", temperature: 0, max_tokens: 4 * texts.length + 200, reasoning_effort: "low", include_reasoning: false, messages: [{ role: "system", content: system }, { role: "user", content: texts.map((t, k) => `${k + 1}. ${t.slice(0, 300)}`).join("\n") }] }),
+  });
+  if (!r.ok) return null;
+  const got = ((await r.json()).choices?.[0]?.message?.content ?? "").split("\n").map((l: string) => l.trim().match(/^(?:\d+[.:)]?\s*)?([YN])\b/i)?.[1]).filter(Boolean) as string[];
+  return got.length === texts.length ? got.map((c) => c.toUpperCase() === "Y") : null;
+}

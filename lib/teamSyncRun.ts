@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { db } from "./db.ts";
 import { notionApi } from "./notion.ts";
-import { aiOn, classifyItems } from "./aiTasks.ts";
+import { aiOn, classifyItems, creativeFeedback } from "./aiTasks.ts";
 import {
   actionItems, parseMomItem, roleFor, DEFAULT_ROLES, assignedKey, defaultPriority, channelFor, initialStatus, isAck, logDbFor, messageText, norm, parseActionLine, parseTodo, propValue, reactors, slackMomItems, statusKey, taskDbFor, taskTitle, titleProp, weekKey,
   type Config, type Project, type Schema, type SimpleBlock,
@@ -196,8 +196,74 @@ export async function syncSlack(cfg: Config, out: Report, only?: string, deadlin
         }
         if (fresh) await setCursor(`${bf ? "bf" : "slack"}:${ch}`, m.ts); // per message: a crash resumes after the last one that fully worked
       }
+      if (!bf) await syncFeedback(cfg, out, p, ch, top, team, bots, who, deadline).catch((e) => out.errors.push(`${p.name} feedback: ${(e as Error).message}`));
     } catch (e) { out.errors.push(`${p.name} slack: ${(e as Error).message}`); }
   }
+}
+
+// ---- 1b. client feedback on the creatives the team shares -> "Client Review" of the task row (graphic designers + video editor) ----
+// The team posts a task's Drive link in the client channel. Client replies in that message's thread, and (AI-checked) their next loose messages, are appended to Client Review.
+const FB_PEOPLE = ["Hemant", "Aryan"];
+type FbRow = { id: string; db: string; review: string };
+let fbRows: Map<string, FbRow[]> | undefined;
+/** Drive file/folder id found in a Task Link -> the newest row with that link in each person's database. */
+async function feedbackRows(cfg: Config) {
+  if (fbRows) return fbRows;
+  fbRows = new Map();
+  for (const who of FB_PEOPLE) {
+    const dbId = await dbOfPerson(cfg, who);
+    if (!dbId) continue;
+    const seenIds = new Set<string>();
+    for (let c = "", n = 0; n < 8; n++) { // newest first, so the first row seen per link is the newest
+      const j = (await notionApi(`/databases/${dbId}/query`, "POST", { page_size: 100, sorts: [{ timestamp: "created_time", direction: "descending" }], ...(c && { start_cursor: c }) })) as { results: { id: string; properties: Record<string, any> }[]; has_more: boolean; next_cursor: string };
+      for (const r of j.results) {
+        const id = (r.properties["Task Link"]?.url as string | null)?.match(/[-\w]{25,}/)?.[0];
+        if (!id || seenIds.has(id)) continue;
+        seenIds.add(id);
+        fbRows.set(id, [...(fbRows.get(id) ?? []), { id: r.id, db: dbId, review: plain(r.properties["Client Review"]?.rich_text) }]);
+      }
+      if (!j.has_more) break;
+      c = j.next_cursor;
+    }
+  }
+  return fbRows;
+}
+
+async function syncFeedback(cfg: Config, out: Report, p: Project, ch: string, top: Msg[], team: Set<string>, bots: Set<string>, who: (id: string) => Promise<string>, deadline: number) {
+  if (testing || Date.now() > deadline) return;
+  const rows = await feedbackRows(cfg), msgs = top.filter(human).sort((a, b) => +a.ts - +b.ts);
+  const anchors = msgs.flatMap((m) => {
+    const hit = team.has(m.user!) ? [...messageText(m).matchAll(/[-\w]{25,}/g)].flatMap((x) => rows.get(x[0]) ?? []) : [];
+    return hit.length ? [{ m, rows: hit }] : [];
+  });
+  if (!anchors.length) return;
+  const d = await db(), ledger: Record<string, number> = (await d.settings.findOne({ _id: "teamSyncMoms" }))?.seen ?? {};
+  const key = (m: Msg) => momHash(`fb:${ch}`, m.ts);
+  const client = async (m: Msg) => { if (!human(m) || team.has(m.user!)) return false; await who(m.user!); return !bots.has(m.user!) && !isAck(messageText(m)) && !ledger[key(m)]; };
+  const items: { m: Msg; a: (typeof anchors)[number]; loose: boolean }[] = [];
+  for (const a of anchors) if ((a.m.reply_count ?? 0) > 0) {
+    for (const r of ((await slack("conversations.replies", { channel: ch, ts: a.m.ts, limit: "200" })).messages as Msg[])) if (r.ts !== a.m.ts && await client(r)) items.push({ m: r, a, loose: false });
+  }
+  for (const m of msgs) { // loose: a client message after a shared link, before the next one, within 2 days
+    const a = anchors.filter((x) => +x.m.ts < +m.ts).pop();
+    if (a && +m.ts - +a.m.ts < 172800 && !anchors.some((x) => x.m.ts === m.ts) && await client(m)) items.push({ m, a, loose: true });
+  }
+  const loose = items.filter((i) => i.loose), verdict = loose.length ? await creativeFeedback(loose.map((i) => messageText(i.m))) : [];
+  const keep = items.filter((i) => !i.loose || verdict?.[loose.indexOf(i)]);
+  for (const i of items) if (i.loose && verdict && !verdict[loose.indexOf(i)]) ledger[key(i.m)] = 1; // AI said it is about something else: never ask again
+  for (const i of keep.sort((x, y) => +x.m.ts - +y.m.ts)) {
+    let text = messageText(i.m); for (const id of new Set([...text.matchAll(/<@(\w+)>/g)].map((x) => x[1]))) text = text.replaceAll(`<@${id}>`, `@${(await who(id)) || "team"}`);
+    const when = new Date(+i.m.ts * 1000).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).replace(",", "");
+    const line = `[${when}] ${(await who(i.m.user!)) || "Client"}: ${text}`;
+    for (const row of i.a.rows) {
+      if (row.review.includes(text.slice(0, 40))) continue; // already pasted by hand
+      row.review = row.review ? `${row.review}\n${line}` : line;
+      await notionApi(`/pages/${row.id}`, "PATCH", { properties: { "Client Review": { rich_text: (row.review.match(/[\s\S]{1,1900}/g) ?? []).slice(0, 20).map((c) => ({ type: "text", text: { content: c } })) } } });
+      out.feedback++;
+    }
+    ledger[key(i.m)] = 1;
+  }
+  await d.settings.updateOne({ _id: "teamSyncMoms" }, { $set: { seen: ledger, updatedAt: new Date() } }, { upsert: true });
 }
 
 // ---- 2. MoM pages -> tasks (only projects with a "momDb" override: a database whose pages have an "Action items" section) ----
@@ -348,5 +414,5 @@ export async function weeklyChecklists(cfg: Config, out: Report) {
   }
 }
 
-export type Report = { logged: number; tasks: number; checklists: number; unassigned: string[]; skipped: string[]; errors: string[] };
-export const newReport = (): Report => ({ logged: 0, tasks: 0, checklists: 0, unassigned: [], skipped: [], errors: [] });
+export type Report = { logged: number; tasks: number; feedback: number; checklists: number; unassigned: string[]; skipped: string[]; errors: string[] };
+export const newReport = (): Report => ({ logged: 0, tasks: 0, feedback: 0, checklists: 0, unassigned: [], skipped: [], errors: [] });
