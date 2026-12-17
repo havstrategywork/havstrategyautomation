@@ -12,8 +12,8 @@ import {
 } from "./teamSync.ts";
 
 // TESTING PHASE: every task lands in this one person's current-month task database, titled "[intended owner] ...", never in anyone else's.
-// Production = set TEAM_SYNC_TEST_ONLY=off on Vercel.
-const TEST_ONLY = (process.env.TEAM_SYNC_TEST_ONLY ?? "Akshit").trim();
+// Live by default: tasks go to each person. Testing = set TEAM_SYNC_TEST_ONLY=Akshit (every task goes to that person, titled "[owner] ...").
+const TEST_ONLY = (process.env.TEAM_SYNC_TEST_ONLY ?? "off").trim();
 const testing = !!TEST_ONLY && !/^(off|false|0)$/i.test(TEST_ONLY);
 const tagged = (who: string, title: string) => (testing ? `[${who.split(/\s+/)[0]}] ${title}` : title);
 
