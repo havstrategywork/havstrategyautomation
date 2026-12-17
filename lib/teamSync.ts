@@ -99,6 +99,16 @@ export function actionItems(blocks: SimpleBlock[]): string[] {
   return [...new Set(out)];
 }
 
+/** A MoM posted as a Slack message (by the team): its action items, found the same way as on a Notion page. Slack bullets/bold are stripped. */
+export function slackMomItems(text: string): string[] {
+  const BUL = /^\s*(?:[-•*▪◦]|\d+[.)])\s+/, BOX = /^(\[ \]|☐|:white_large_square:)\s*/;
+  return actionItems(text.split("\n").map((raw): SimpleBlock => {
+    const bullet = BUL.test(raw), t = raw.replace(BUL, "").trim(), box = BOX.test(t), bare = t.replace(BOX, "").replace(/^[*_]+|[*_:]+$/g, "").trim();
+    if (!bullet && !box && /^(action\s*items?|next\s*steps?|follow[- ]?ups?)$/i.test(bare)) return { type: "heading_3", text: bare };
+    return { type: box ? "to_do" : bullet ? "bulleted_list_item" : "paragraph", text: box ? bare : t };
+  }));
+}
+
 type StatusDef = { options: { id: string; name: string }[]; groups: { name: string; option_ids: string[] }[] };
 export type Schema = Record<string, { type: string; status?: StatusDef; select?: { options: { name: string }[] } }>;
 

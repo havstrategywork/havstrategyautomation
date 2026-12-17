@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types lib/teamSync.test.ts
 import assert from "node:assert/strict";
 import { normalizeAi, parseAiLines } from "./aiTasks.ts";
-import { defaultPriority, initialStatus, assignedKey, keyOf, logDbFor, messageText, isAck, parseMomItem, roleFor, taskDbFor, reactors, taskTitle, actionItems, channelFor, memberByName, parseActionLine, parseConfig, parseTodo, propValue, titleProp, weekKey } from "./teamSync.ts";
+import { defaultPriority, initialStatus, assignedKey, keyOf, logDbFor, messageText, isAck, parseMomItem, roleFor, taskDbFor, reactors, taskTitle, actionItems, slackMomItems, channelFor, memberByName, parseActionLine, parseConfig, parseTodo, propValue, titleProp, weekKey } from "./teamSync.ts";
 
 assert.deepEqual(parseTodo("todo: send <@U1> the <https://x.com/a|report> by Friday"), { title: "send the report by Friday", mentions: ["U1"] });
 assert.deepEqual(parseTodo("Action:  fix CRO <@U1> <@U2>"), { title: "fix CRO", mentions: ["U1", "U2"] });
@@ -106,4 +106,6 @@ assert.equal(normalizeAi({ items: [{ i: 1, ours: true, title: "x" }] }, L, [], R
 assert.deepEqual(parseAiLines("Y|Send deck|Shreya|graphic\nnoise\nn|Share logins | and keys|-|-", 0).items.map((x) => [x.i, x.ours, x.title, x.assignee, x.role]), [[1, true, "Send deck", "Shreya", "graphic"], [2, false, "Share logins|and keys", undefined, undefined]]);
 assert.equal(normalizeAi("nope", L, [], R), null);
 assert.deepEqual(parseMomItem("Agency to share the portfolio", names, "Shreya")?.owners, ["Shreya"]);
+assert.deepEqual(slackMomItems("*MoM – Geltek*\nDiscussed pricing\n*Action Items*\n• Aryan to design the banner\n• [ ] Mayank to fix the site\n- Client to share logo"), ["Aryan to design the banner", "Mayank to fix the site", "Client to share logo"]);
+assert.deepEqual(slackMomItems("hey, ok thanks"), []);
 console.log("teamSync ok");

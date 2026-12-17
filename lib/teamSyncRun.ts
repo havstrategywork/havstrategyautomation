@@ -7,7 +7,7 @@ import { db } from "./db.ts";
 import { notionApi } from "./notion.ts";
 import { aiOn, classifyItems } from "./aiTasks.ts";
 import {
-  actionItems, parseMomItem, roleFor, DEFAULT_ROLES, assignedKey, defaultPriority, channelFor, initialStatus, isAck, logDbFor, messageText, norm, parseActionLine, parseTodo, propValue, reactors, statusKey, taskDbFor, taskTitle, titleProp, weekKey,
+  actionItems, parseMomItem, roleFor, DEFAULT_ROLES, assignedKey, defaultPriority, channelFor, initialStatus, isAck, logDbFor, messageText, norm, parseActionLine, parseTodo, propValue, reactors, slackMomItems, statusKey, taskDbFor, taskTitle, titleProp, weekKey,
   type Config, type Project, type Schema, type SimpleBlock,
 } from "./teamSync.ts";
 
@@ -173,11 +173,17 @@ export async function syncSlack(cfg: Config, out: Report, only?: string, deadlin
         if (Date.now() > deadline) { out.skipped.push(`${p.name}: out of time, next run continues`); break; }
         const fresh = +m.ts > +seen, wanted = bf ? [] : [...new Set(reactors(m.reactions, REACT))], text = messageText(m);
         const t = fresh && !bf ? parseTodo(text) : null;
-        if (!fresh && !wanted.length) continue; // old message nobody reacted to: nothing to do
+        const mom = !bf && team.has(m.user!) && +m.ts > Date.now() / 1000 - RESCAN_DAYS * 86400 ? slackMomItems(text) : []; // a MoM the team posted in the channel
+        if (!fresh && !wanted.length && !mom.length) continue; // old message nobody reacted to: nothing to do
         const reply = !!m.thread_ts && m.thread_ts !== m.ts;
         const link = `${base}/archives/${ch}/p${m.ts.replace(".", "")}${reply ? `?thread_ts=${m.thread_ts}&cid=${ch}` : ""}`;
         const sender = await who(m.user!); // apps like "Notion AI" post as users without a bot_id: not client messages either
         if (fresh && p.logDb && !isAck(text) && !team.has(m.user!) && !bots.has(m.user!)) { if (await logMessage(p.logDb, text, sender || m.user!, link, m.ts, reply ? "reply" : "message")) out.logged++; }
+        if (mom.length) { // its action items -> tasks like a Notion MoM; the ledger makes the rescan window harmless
+          const d = await db(), ledger: Record<string, number> = (await d.settings.findOne({ _id: "teamSyncMoms" }))?.seen ?? {}, id = `slack:${ch}:${m.ts}`;
+          await tasksFromLines(cfg, out, p, id, mom.filter((l) => !ledger[momHash(id, l)]), ledger, cur, await teamNames(cfg), deadline, `From the ${p.name} MoM posted in Slack: ${link}`, "Slack", link);
+          await d.settings.updateOne({ _id: "teamSyncMoms" }, { $set: { seen: ledger, updatedAt: new Date() } }, { upsert: true });
+        }
         // who gets a task: everyone who reacted with 📝, plus whoever a todo:/action: message @mentions (the poster if it mentions nobody)
         const people = new Set<string>(wanted);
         if (t) for (const id of t.mentions.length ? t.mentions : [m.user!]) people.add(id);
@@ -251,13 +257,45 @@ export async function baselineMoms(cfg: Config, out: Report) {
   await d.settings.updateOne({ _id: "teamSyncMoms" }, { $set: { seen, updatedAt: new Date() } }, { upsert: true });
 }
 
+const teamNames = async (cfg: Config) => [...new Set([...(cfg.team ?? []).map((m) => m.name.split(/\s+/)[0]), ...(await allDbs()).filter((x) => /tasks?\b/i.test(x.title)).map((x) => x.title.split(/\s+/)[0])])].filter((n) => n.length > 2 && !/^hav$/i.test(n));
+
+/** Action-item lines of one meeting (a Notion page or a Slack message, `id`) -> tasks: AI reads them in one call (keyword rules if it is off or fails),
+ *  then named assignee > role pool (rotating) > brand owner > unassigned. Handled lines go into `seen`. Returns false if anything failed or time ran out. */
+async function tasksFromLines(cfg: Config, out: Report, p: Project, id: string, lines: string[], seen: Record<string, number>, cur: Record<string, string>, names: string[], deadline: number, note: string, source: string, link?: string) {
+  const roles = cfg.roles ?? DEFAULT_ROLES;
+  const ai = lines.length && aiOn() ? await classifyItems(p.name, lines, names, roles).catch((e) => { out.skipped.push(`${p.name} ${source}: AI unavailable (${(e as Error).message}), keyword rules used`); return null; }) : null;
+  let clean = true;
+  for (const [k, line] of lines.entries()) {
+    const h = momHash(id, line);
+    if (Date.now() > deadline) return false;
+    try {
+      const x = ai?.[k];
+      const a: { title: string; owners: string[]; due?: string; role?: string } | null = x ? (x.ours ? { title: x.title, owners: x.assignee ? [x.assignee] : [], role: x.role } : null) : parseMomItem(line, names);
+      if (!a) { seen[h] = 1; continue; } // the client's action item, not ours
+      if (!a.owners.length) { // route by kind of work: graphic -> GDs, ads -> performance team ...; rotates inside a role
+        const role = a.role ?? roleFor(a.title), pool = role ? roles[role] : undefined;
+        if (pool?.length) { const n = +(cur[`rr:${role}`] ?? 0); a.owners = [pool[n % pool.length]]; cur[`rr:${role}`] = String(n + 1); await setCursor(`rr:${role}`, String(n + 1)); }
+        else if (p.owner) a.owners = [p.owner];
+      }
+      if (!a.owners.length) { out.unassigned.push(`${p.name} ${source}: ${a.title}`); seen[h] = 1; continue; }
+      for (const o of a.owners) {
+        const taskDb = await dbOfPerson(cfg, o);
+        if (!taskDb) { out.unassigned.push(`${p.name} ${source}: ${a.title} (@${o}: no task database found)`); continue; }
+        if (await addTask(taskDb, p, tagged(o, a.title), { source, link, due: a.due, body: `${line}\n\n${note}` })) out.tasks++;
+      }
+      seen[h] = 1;
+    } catch (e) { clean = false; out.errors.push(`${p.name} ${source} "${line.slice(0, 50)}": ${(e as Error).message}`); }
+  }
+  return clean;
+}
+
 /** MoM -> tasks. Per brand, per meeting page edited since the last run. Safe to re-run: every handled line is remembered (settings "teamSyncMoms",
  *  keyed by page + line), so editing an old MoM never re-creates a task someone already finished. A failure on one line is reported and the
  *  brand's cursor is held back, so the next run retries it instead of skipping it. */
 export async function syncMoms(cfg: Config, out: Report, only?: string, deadline = Date.now() + 50_000) {
   const cur = await cursors(), d = await db();
   const seen: Record<string, number> = (await d.settings.findOne({ _id: "teamSyncMoms" }))?.seen ?? {};
-  const names = [...new Set([...(cfg.team ?? []).map((m) => m.name.split(/\s+/)[0]), ...(await allDbs()).filter((x) => /tasks?\b/i.test(x.title)).map((x) => x.title.split(/\s+/)[0])])].filter((n) => n.length > 2 && !/^hav$/i.test(n));
+  const names = await teamNames(cfg);
   for (const p of await loadProjects(cfg, only)) {
     if (!p.momDb && !p.momPage) { out.skipped.push(`${p.name}: no "Brand MOM" link in Project Status, MoM tasks not synced`); continue; }
     if (Date.now() > deadline) { out.skipped.push(`${p.name} MoM: out of time, next run continues`); continue; }
@@ -266,33 +304,9 @@ export async function syncMoms(cfg: Config, out: Report, only?: string, deadline
       const since = cur[key] ?? new Date(Date.now() - 86400_000).toISOString(); // a brand with no cursor yet (new in Project Status): just the last day. Existing brands are baselined by baselineMoms
       const ids = p.momDb ? await dbPagesSince(p.momDb, since) : await meetingPages(p.momPage!, since);
       let clean = true;
-      const roles = cfg.roles ?? DEFAULT_ROLES;
       for (const id of ids) {
-        const hashOf = (line: string) => momHash(id, line);
-        const lines = actionItems(await blocksOf(id)).filter((l) => !seen[hashOf(l)]);
-        // AI reads the meeting's new lines in one call; if it is off, over quota or unsure, the keyword rules below do the same job
-        const ai = lines.length && aiOn() ? await classifyItems(p.name, lines, names, roles).catch((e) => { out.skipped.push(`${p.name} MoM: AI unavailable (${(e as Error).message}), keyword rules used`); return null; }) : null;
-        for (const [k, line] of lines.entries()) {
-          const h = hashOf(line);
-          if (Date.now() > deadline) { clean = false; break; }
-          try {
-            const x = ai?.[k];
-            const a: { title: string; owners: string[]; due?: string; role?: string } | null = x ? (x.ours ? { title: x.title, owners: x.assignee ? [x.assignee] : [], role: x.role } : null) : parseMomItem(line, names);
-            if (!a) { seen[h] = 1; continue; } // the client's action item, not ours
-            if (!a.owners.length) { // route by kind of work: graphic -> GDs, ads -> performance team ...; rotates inside a role
-              const role = a.role ?? roleFor(a.title), pool = role ? roles[role] : undefined;
-              if (pool?.length) { const n = +(cur[`rr:${role}`] ?? 0); a.owners = [pool[n % pool.length]]; cur[`rr:${role}`] = String(n + 1); await setCursor(`rr:${role}`, String(n + 1)); }
-              else if (p.owner) a.owners = [p.owner];
-            }
-            if (!a.owners.length) { out.unassigned.push(`${p.name} MoM: ${a.title}`); seen[h] = 1; continue; }
-            for (const o of a.owners) {
-              const taskDb = await dbOfPerson(cfg, o);
-              if (!taskDb) { out.unassigned.push(`${p.name} MoM: ${a.title} (@${o}: no task database found)`); continue; }
-              if (await addTask(taskDb, p, tagged(o, a.title), { source: "MoM", due: a.due, body: `${line}\n\nFrom the ${p.name} MoM.` })) out.tasks++;
-            }
-            seen[h] = 1;
-          } catch (e) { clean = false; out.errors.push(`${p.name} mom "${line.slice(0, 50)}": ${(e as Error).message}`); }
-        }
+        const lines = actionItems(await blocksOf(id)).filter((l) => !seen[momHash(id, l)]);
+        if (!(await tasksFromLines(cfg, out, p, id, lines, seen, cur, names, deadline, `From the ${p.name} MoM.`, "MoM"))) clean = false;
         if (!clean) break;
       }
       await d.settings.updateOne({ _id: "teamSyncMoms" }, { $set: { seen, updatedAt: new Date() } }, { upsert: true });
