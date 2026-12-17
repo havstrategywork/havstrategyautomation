@@ -107,10 +107,10 @@ export async function addTask(taskDb: string, project: Project | undefined, titl
 }
 
 /** One Slack message into a brand's log database: Message (title or text, whichever the database has), Message preview, Sender, link, date. */
-async function logMessage(logDb: string, text: string, sender: string, link: string, ts: string, kind: "message" | "reply", dedupe = false) {
+async function logMessage(logDb: string, text: string, sender: string, link: string, ts: string, kind: "message" | "reply", dedupe = true) {
   const s = await schemaOf(logDb), tp = titleProp(s);
   const urlK = Object.keys(s).find((k) => s[k].type === "url"), dateK = Object.keys(s).find((k) => s[k].type === "date");
-  if (dedupe && urlK && await find(logDb, { property: urlK, url: { equals: link } })) return false; // backfill re-reads days already logged
+  if (dedupe && urlK && await find(logDb, { property: urlK, url: { equals: link } })) return false; // backfill and the live sync overlap, so a Slack link is never logged twice
   const when = new Date(+ts * 1000), preview = (kind === "reply" ? "↳ " : "") + text.replace(/\s+/g, " ").slice(0, 100);
   const props = {
     ...propValue(s, "Message", text), ...propValue(s, "Message preview", preview), ...propValue(s, "Sender", sender),
@@ -177,7 +177,7 @@ export async function syncSlack(cfg: Config, out: Report, only?: string, deadlin
         const reply = !!m.thread_ts && m.thread_ts !== m.ts;
         const link = `${base}/archives/${ch}/p${m.ts.replace(".", "")}${reply ? `?thread_ts=${m.thread_ts}&cid=${ch}` : ""}`;
         const sender = await who(m.user!); // apps like "Notion AI" post as users without a bot_id: not client messages either
-        if (fresh && p.logDb && !isAck(text) && !team.has(m.user!) && !bots.has(m.user!)) { if (await logMessage(p.logDb, text, sender || m.user!, link, m.ts, reply ? "reply" : "message", bf)) out.logged++; }
+        if (fresh && p.logDb && !isAck(text) && !team.has(m.user!) && !bots.has(m.user!)) { if (await logMessage(p.logDb, text, sender || m.user!, link, m.ts, reply ? "reply" : "message")) out.logged++; }
         // who gets a task: everyone who reacted with 📝, plus whoever a todo:/action: message @mentions (the poster if it mentions nobody)
         const people = new Set<string>(wanted);
         if (t) for (const id of t.mentions.length ? t.mentions : [m.user!]) people.add(id);
