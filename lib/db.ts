@@ -170,7 +170,7 @@ export type OnboardingHit = { _id?: ObjectId; ipHash: string; at: Date };
 // the live onboarding form, edited on the "Form editor" page (one document, _id "form"); absent = the built-in DEFAULT_STEPS
 export type OnboardingFormDoc = { _id: string; version: number; steps: Step[]; updatedAt: Date; by: string };
 // dashboard settings, one doc per area: _id "onboardingSheet" is where answers go, "onboardingNotion" where the brief page is created
-export type Setting = { _id: string; sheetUrl?: string; sheetId?: string; sheetName?: string; tab?: string; pageId?: string; pageUrl?: string; pageTitle?: string; cursors?: Record<string, string> /* _id "teamSync": last Slack ts / MoM edit time handled per source */; updatedAt: Date; by?: string };
+export type Setting = { _id: string; sheetUrl?: string; sheetId?: string; sheetName?: string; tab?: string; pageId?: string; pageUrl?: string; pageTitle?: string; seen?: Record<string, number> /* _id "teamSyncMoms": MoM lines already turned into tasks */; cursors?: Record<string, string> /* _id "teamSync": last Slack ts / MoM edit time handled per source */; updatedAt: Date; by?: string };
 export type Log = { _id?: ObjectId; at: Date; env: "local" | "deployed"; kind: "api" | "email"; method?: string; path?: string; query?: string; status?: number; ms?: number; note?: string; ua?: string }; // see lib/logs.ts
 export type BotSeen = { _id: string; at: Date }; // webhook message ids already handled (Meta retries)
 

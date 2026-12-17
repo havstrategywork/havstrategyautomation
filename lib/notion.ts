@@ -11,7 +11,12 @@ function headers(version = VERSION, envKey = "NOTION_API_KEY") {
 }
 
 async function call(path: string, method: string, body?: unknown, version?: string, envKey?: string) {
-  const r = await fetch(`https://api.notion.com/v1${path}`, { method, headers: headers(version, envKey), body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000) });
+  let r: Response;
+  for (let tries = 0; ; tries++) { // 429 (rate limit) and 5xx: wait as told, retry up to 3 times, so a busy moment doesn't drop a task
+    r = await fetch(`https://api.notion.com/v1${path}`, { method, headers: headers(version, envKey), body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000) });
+    if ((r.status === 429 || r.status >= 500) && tries < 3) { await new Promise((ok) => setTimeout(ok, Math.min(+(r.headers.get("retry-after") ?? 2 * (tries + 1)), 10) * 1000)); continue; }
+    break;
+  }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`Notion API ${r.status}: ${j.message ?? "request failed"}`);
   return j;

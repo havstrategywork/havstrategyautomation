@@ -2,12 +2,23 @@
 // TEAM_SYNC_CONFIG is only for overrides: Project Status rows -> projects, "<project>-x-havstrategy" -> channel, "<project> ... Log" -> log database,
 // "<Person> ... tasks" -> that person's task database.
 // ponytail: threads older than RESCAN_DAYS are not re-read for new replies; one Slack/Notion call at a time. Events API if near-real-time matters.
+import { createHash } from "node:crypto";
 import { db } from "./db.ts";
 import { notionApi } from "./notion.ts";
+import { aiOn, classifyItems } from "./aiTasks.ts";
 import {
-  actionItems, assignedKey, defaultPriority, channelFor, initialStatus, logDbFor, messageText, norm, parseActionLine, parseTodo, propValue, reactors, statusKey, taskDbFor, taskTitle, titleProp, weekKey,
+  actionItems, parseMomItem, roleFor, DEFAULT_ROLES, assignedKey, defaultPriority, channelFor, initialStatus, isAck, logDbFor, messageText, norm, parseActionLine, parseTodo, propValue, reactors, statusKey, taskDbFor, taskTitle, titleProp, weekKey,
   type Config, type Project, type Schema, type SimpleBlock,
 } from "./teamSync.ts";
+
+// TESTING PHASE: every task lands in this one person's current-month task database, titled "[intended owner] ...", never in anyone else's.
+// Production = set TEAM_SYNC_TEST_ONLY=off on Vercel.
+const TEST_ONLY = (process.env.TEAM_SYNC_TEST_ONLY ?? "Akshit").trim();
+const testing = !!TEST_ONLY && !/^(off|false|0)$/i.test(TEST_ONLY);
+const tagged = (who: string, title: string) => (testing ? `[${who.split(/\s+/)[0]}] ${title}` : title);
+
+// Brands left out of this workflow entirely (no Slack log, no MoM tasks). TEAM_SYNC_SKIP="A,B" replaces the default; empty = none.
+const SKIP = new Set((process.env.TEAM_SYNC_SKIP ?? "Lavanae").split(",").map(norm).filter(Boolean));
 
 const REACT = "memo"; // 📝 on a message = "add this to my tasks"
 const RESCAN_DAYS = 3; // reactions land after a message is posted, so recent messages are re-read each run (duplicates are blocked by the Slack link)
@@ -16,10 +27,13 @@ const BACKFILL_DAYS = Number(process.env.TEAM_SYNC_BACKFILL_DAYS) || 1; // how f
 const slack = async (method: string, params: Record<string, string>) => {
   const token = process.env.SLACK_BOT_TOKEN;
   if (!token) throw new Error("SLACK_BOT_TOKEN is not set");
-  const r = await fetch(`https://slack.com/api/${method}?${new URLSearchParams(params)}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
-  const j = await r.json();
-  if (!j.ok) throw new Error(`Slack ${method}: ${j.error}`);
-  return j;
+  for (let tries = 0; ; tries++) {
+    const r = await fetch(`https://slack.com/api/${method}?${new URLSearchParams(params)}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+    if (r.status === 429 && tries < 3) { await new Promise((ok) => setTimeout(ok, Math.min(+(r.headers.get("retry-after") ?? 5), 20) * 1000)); continue; } // rate limited: wait as told, then retry
+    const j = await r.json();
+    if (!j.ok) throw new Error(`Slack ${method}: ${j.error}`);
+    return j;
+  }
 };
 
 // ---- Notion helpers ----
@@ -46,6 +60,7 @@ async function allDbs() {
 
 /** A person's task database: TEAM_SYNC_CONFIG "team" entry by name if there is one, else found in Notion by name. */
 async function dbOfPerson(cfg: Config, name: string): Promise<string | undefined> {
+  if (testing) name = TEST_ONLY;
   const first = name.trim().split(/\s+/)[0].toLowerCase();
   const hit = cfg.team?.find((m) => m.name.toLowerCase() === first || m.name.toLowerCase() === name.toLowerCase());
   return hit?.taskDb || taskDbFor(name, await allDbs());
@@ -55,13 +70,14 @@ async function dbOfPerson(cfg: Config, name: string): Promise<string | undefined
 async function loadProjects(cfg: Config, only?: string): Promise<Project[]> {
   const dbs = await allDbs(), ps = dbs.find((d) => /^project status/i.test(d.title));
   if (!ps) throw new Error('No "Project Status" database visible to the Notion integration (share the Project Status page with it)');
-  const rows = ((await notionApi(`/databases/${ps.id}/query`, "POST", { page_size: 100 })) as { results: { id: string; properties: Record<string, { type: string; title?: { plain_text: string }[] }> }[] }).results;
+  const rows = ((await notionApi(`/databases/${ps.id}/query`, "POST", { page_size: 100 })) as { results: { id: string; properties: Record<string, { type: string; title?: { plain_text: string }[]; rich_text?: { href?: string | null }[] }> }[] }).results;
   return rows.flatMap((r) => {
     const name = (Object.values(r.properties).find((x) => x.type === "title")?.title ?? []).map((t) => t.plain_text).join("").trim();
-    if (!name || /^(hs|all brands)$/i.test(name) || (only && norm(only) !== norm(name))) return [];
+    if (!name || SKIP.has(norm(name)) || /^(hs|all brands)$/i.test(name) || (only && norm(only) !== norm(name))) return [];
     const o = cfg.projects.find((x) => norm(x.name) === norm(name));
     if (o?.skip) return [];
-    return [{ name, projectPage: r.id, channel: o?.channel, logDb: o?.logDb ?? logDbFor(name, dbs), momDb: o?.momDb }];
+    const momHref = r.properties["Brand MOM"]?.rich_text?.find((t) => t.href)?.href?.replace(/-/g, "").match(/[0-9a-f]{32}/i)?.[0]; // "Project Status" > Brand MOM links the brand's MoM page
+    return [{ name, projectPage: r.id, channel: o?.channel, logDb: o?.logDb ?? logDbFor(name, dbs), momDb: o?.momDb, momPage: o?.momPage ?? momHref, owner: o?.owner }];
   });
 }
 
@@ -73,27 +89,28 @@ async function setCursor(key: string, value: string) {
 
 /** A task row in the task database `taskDb`. Returns false when it already exists: same Slack link (any status), or same title on the
  *  same project while still open. Property names differ per person's database, so they are looked up, not assumed. */
-export async function addTask(taskDb: string, project: Project | undefined, title: string, extra: { link?: string; source: string; due?: string }) {
+export async function addTask(taskDb: string, project: Project | undefined, title: string, extra: { link?: string; source: string; due?: string; anyStatus?: boolean; body?: string }) {
   const s = await schemaOf(taskDb), tp = titleProp(s), sk = statusKey(s), dk = assignedKey(s), pr = defaultPriority(s);
   const byLink = extra.link && s["Slack Message URL"]?.type === "url";
   const dup: unknown[] = byLink ? [{ property: "Slack Message URL", url: { equals: extra.link } }] : [{ property: tp, title: { equals: title } }];
   if (!byLink) {
     if (project && s["Project"]?.type === "relation") dup.push({ property: "Project", relation: { contains: project.projectPage } });
-    if (sk) dup.push({ property: sk, status: { does_not_equal: "Done" } });
+    if (sk && !extra.anyStatus) dup.push({ property: sk, status: { does_not_equal: "Done" } });
   }
   if (await find(taskDb, { and: dup })) return false;
   await createPage(taskDb, {
     ...propValue(s, tp, title), ...propValue(s, "Project", project?.projectPage), ...(sk ? propValue(s, sk, initialStatus(s[sk].status)) : {}),
     ...(dk ? propValue(s, dk, new Date().toISOString()) : {}), ...(pr ? propValue(s, pr[0], pr[1]) : {}), ...propValue(s, "Slack Message URL", extra.link), ...propValue(s, "Task Source", extra.source),
     ...(extra.due ? propValue(s, "Due date", extra.due) : {}),
-  });
+  }, extra.body ? paras(extra.body) : undefined); // the note exactly as written in the MoM
   return true;
 }
 
 /** One Slack message into a brand's log database: Message (title or text, whichever the database has), Message preview, Sender, link, date. */
-async function logMessage(logDb: string, text: string, sender: string, link: string, ts: string, kind: "message" | "reply") {
+async function logMessage(logDb: string, text: string, sender: string, link: string, ts: string, kind: "message" | "reply", dedupe = false) {
   const s = await schemaOf(logDb), tp = titleProp(s);
   const urlK = Object.keys(s).find((k) => s[k].type === "url"), dateK = Object.keys(s).find((k) => s[k].type === "date");
+  if (dedupe && urlK && await find(logDb, { property: urlK, url: { equals: link } })) return false; // backfill re-reads days already logged
   const when = new Date(+ts * 1000), preview = (kind === "reply" ? "↳ " : "") + text.replace(/\s+/g, " ").slice(0, 100);
   const props = {
     ...propValue(s, "Message", text), ...propValue(s, "Message preview", preview), ...propValue(s, "Sender", sender),
@@ -101,13 +118,15 @@ async function logMessage(logDb: string, text: string, sender: string, link: str
   } as Record<string, unknown>;
   if (!props[tp]) Object.assign(props, propValue(s, tp, preview));
   await createPage(logDb, props, [...paras(text), para(`${when.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST · ${link}`)]);
+  return true;
 }
 
 // ---- 1. Slack channels -> each brand's log (every CLIENT message, replies and files included; team messages are not logged) + 📝 / todo: tasks ----
 type Msg = { ts: string; thread_ts?: string; user?: string; bot_id?: string; subtype?: string; text?: string; files?: { name?: string }[]; reply_count?: number; latest_reply?: string; reactions?: { name: string; users?: string[] }[] };
 const human = (m: Msg) => m.user && !m.bot_id && [undefined, "file_share", "thread_broadcast"].includes(m.subtype) && messageText(m);
 
-export async function syncSlack(cfg: Config, out: Report, only?: string, deadline = Date.now() + 50_000) {
+export async function syncSlack(cfg: Config, out: Report, only?: string, deadline = Date.now() + 50_000, bf = false) {
+  // bf = backfill (?job=backfill): the whole channel history, oldest first, logged only (no tasks), own cursor "bf:<channel>", duplicates skipped by Slack link. Re-run until nothing is "out of time".
   const cur = await cursors(), names = new Map<string, string>(), bots = new Set<string>();
   const who = async (id: string) => { // needs the users:read scope; without it a person can't be named
     if (!names.has(id)) names.set(id, await slack("users.info", { user: id }).then((j) => { if (j.user.is_bot || j.user.is_app_user) bots.add(id); return j.user.real_name || j.user.name; }).catch(() => ""));
@@ -135,11 +154,11 @@ export async function syncSlack(cfg: Config, out: Report, only?: string, deadlin
       const ch = channelFor(p, channels);
       if (!ch) { out.skipped.push(`${p.name}: no Slack channel "${p.name}-x-havstrategy"`); continue; }
       if (!p.logDb) out.skipped.push(`${p.name}: no Slack log database (only 📝 tasks work)`);
-      const seen = cur[`slack:${ch}`] ?? String(Date.now() / 1000 - BACKFILL_DAYS * 86400); // first run: BACKFILL_DAYS, never the whole history
-      const oldest = String(Math.min(+seen, Date.now() / 1000 - RESCAN_DAYS * 86400));
+      const seen = bf ? cur[`bf:${ch}`] ?? "0" : cur[`slack:${ch}`] ?? String(Date.now() / 1000 - BACKFILL_DAYS * 86400); // first run: BACKFILL_DAYS, never the whole history
+      const oldest = bf ? seen : String(Math.min(+seen, Date.now() / 1000 - RESCAN_DAYS * 86400));
 
       const top: Msg[] = [];
-      for (let c = "", pages = 0; pages < 10; pages++) { // newest first; up to 2000 messages a run, the cursor carries the rest to the next run
+      for (let c = "", pages = 0; pages < (bf ? 1000 : 10); pages++) { // newest first; up to 2000 messages a run, the cursor carries the rest to the next run
         const h = await slack("conversations.history", { channel: ch, oldest, limit: "200", ...(c && { cursor: c }) });
         top.push(...(h.messages as Msg[]));
         if (!h.has_more || !(c = h.response_metadata?.next_cursor)) break;
@@ -152,13 +171,13 @@ export async function syncSlack(cfg: Config, out: Report, only?: string, deadlin
 
       for (const m of msgs) {
         if (Date.now() > deadline) { out.skipped.push(`${p.name}: out of time, next run continues`); break; }
-        const fresh = +m.ts > +seen, wanted = [...new Set(reactors(m.reactions, REACT))], text = messageText(m);
-        const t = fresh ? parseTodo(text) : null;
+        const fresh = +m.ts > +seen, wanted = bf ? [] : [...new Set(reactors(m.reactions, REACT))], text = messageText(m);
+        const t = fresh && !bf ? parseTodo(text) : null;
         if (!fresh && !wanted.length) continue; // old message nobody reacted to: nothing to do
         const reply = !!m.thread_ts && m.thread_ts !== m.ts;
         const link = `${base}/archives/${ch}/p${m.ts.replace(".", "")}${reply ? `?thread_ts=${m.thread_ts}&cid=${ch}` : ""}`;
         const sender = await who(m.user!); // apps like "Notion AI" post as users without a bot_id: not client messages either
-        if (fresh && p.logDb && !team.has(m.user!) && !bots.has(m.user!)) { await logMessage(p.logDb, text, sender || m.user!, link, m.ts, reply ? "reply" : "message"); out.logged++; }
+        if (fresh && p.logDb && !isAck(text) && !team.has(m.user!) && !bots.has(m.user!)) { if (await logMessage(p.logDb, text, sender || m.user!, link, m.ts, reply ? "reply" : "message", bf)) out.logged++; }
         // who gets a task: everyone who reacted with 📝, plus whoever a todo:/action: message @mentions (the poster if it mentions nobody)
         const people = new Set<string>(wanted);
         if (t) for (const id of t.mentions.length ? t.mentions : [m.user!]) people.add(id);
@@ -166,9 +185,9 @@ export async function syncSlack(cfg: Config, out: Report, only?: string, deadlin
         for (const id of people) {
           const name = await who(id), taskDb = name && (await dbOfPerson(cfg, name));
           if (!taskDb) { out.unassigned.push(`${p.name}: "${title}" (${name || `Slack user ${id}`}: no task database found)`); continue; }
-          if (await addTask(taskDb, p, title, { link, source: "Slack" })) out.tasks++;
+          if (await addTask(taskDb, p, tagged(name, title), { link, source: "Slack" })) out.tasks++;
         }
-        if (fresh) await setCursor(`slack:${ch}`, m.ts); // per message: a crash resumes after the last one that fully worked
+        if (fresh) await setCursor(`${bf ? "bf" : "slack"}:${ch}`, m.ts); // per message: a crash resumes after the last one that fully worked
       }
     } catch (e) { out.errors.push(`${p.name} slack: ${(e as Error).message}`); }
   }
@@ -176,35 +195,115 @@ export async function syncSlack(cfg: Config, out: Report, only?: string, deadlin
 
 // ---- 2. MoM pages -> tasks (only projects with a "momDb" override: a database whose pages have an "Action items" section) ----
 const plain = (r: { plain_text: string }[] = []) => r.map((x) => x.plain_text).join("");
-async function blocksOf(pageId: string): Promise<SimpleBlock[]> {
-  const j = (await notionApi(`/blocks/${pageId}/children?page_size=100`, "GET")) as { results: Record<string, any>[] };
-  return j.results.map((b) => ({ type: b.type, text: plain(b[b.type]?.rich_text), checked: b[b.type]?.checked }));
+/** Every block of a page in reading order, paginated, and descending into toggles / columns / Notion AI "transcription" blocks (where the
+ *  action items of AI meeting notes live). Tables and sub-pages are not entered. */
+async function blocksOf(id: string, depth = 0): Promise<SimpleBlock[]> {
+  const out: SimpleBlock[] = [];
+  for (let c = ""; ; ) {
+    const j = (await notionApi(`/blocks/${id}/children?page_size=100${c ? `&start_cursor=${c}` : ""}`, "GET")) as { results: Record<string, any>[]; has_more: boolean; next_cursor: string };
+    for (const b of j.results) {
+      out.push({ type: b.type, text: plain(b[b.type]?.rich_text), checked: b[b.type]?.checked });
+      if (b.has_children && depth < 3 && !["table", "child_page", "child_database"].includes(b.type)) out.push(...await blocksOf(b.id, depth + 1));
+    }
+    if (!j.has_more) return out;
+    c = j.next_cursor;
+  }
 }
 
-export async function syncMoms(cfg: Config, out: Report, only?: string) {
-  const cur = await cursors();
-  for (const p of (await loadProjects(cfg, only)).filter((x) => x.momDb)) {
+/** Meeting pages under a brand's MoM page (sub-pages, or the pages of a database inside it) edited after `since`. */
+async function meetingPages(parent: string, since: string): Promise<string[]> {
+  const ids: string[] = [];
+  for (let c = ""; ; ) {
+    const j = (await notionApi(`/blocks/${parent}/children?page_size=100${c ? `&start_cursor=${c}` : ""}`, "GET")) as { results: { id: string; type: string; last_edited_time: string }[]; has_more: boolean; next_cursor: string };
+    for (const b of j.results) {
+      if (b.type === "child_page" && b.last_edited_time > since) ids.push(b.id);
+      if (b.type === "child_database") ids.push(...await dbPagesSince(b.id, since));
+    }
+    if (!j.has_more) return ids;
+    c = j.next_cursor;
+  }
+}
+async function dbPagesSince(dbId: string, since: string): Promise<string[]> {
+  const ids: string[] = [];
+  for (let c = ""; ; ) {
+    const j = (await notionApi(`/databases/${dbId}/query`, "POST", { filter: { timestamp: "last_edited_time", last_edited_time: { after: since } }, page_size: 100, ...(c && { start_cursor: c }) })) as { results: { id: string }[]; has_more: boolean; next_cursor: string };
+    ids.push(...j.results.map((x) => x.id));
+    if (!j.has_more) return ids;
+    c = j.next_cursor;
+  }
+}
+
+const momHash = (pageId: string, line: string) => createHash("sha1").update(`${pageId}|${line}`).digest("hex").slice(0, 16);
+
+/** "Forget the old notes": remember every action-item line that exists right now as already handled and move each brand's cursor to now, so only
+ *  lines written from here on become tasks. Run once (scripts or ?job=baseline); creates nothing. */
+export async function baselineMoms(cfg: Config, out: Report) {
+  const d = await db(), seen: Record<string, number> = (await d.settings.findOne({ _id: "teamSyncMoms" }))?.seen ?? {};
+  for (const p of await loadProjects(cfg)) {
+    if (!p.momDb && !p.momPage) continue;
     try {
-      const since = cur[`mom:${p.momDb}`], started = new Date().toISOString();
-      const q = (await notionApi(`/databases/${p.momDb}/query`, "POST", {
-        filter: { timestamp: "last_edited_time", last_edited_time: since ? { after: since } : { past_week: {} } }, page_size: 50,
-      })) as { results: { id: string }[] };
-      for (const page of q.results) {
-        for (const line of actionItems(await blocksOf(page.id))) {
-          const a = parseActionLine(line);
-          if (!a) continue;
-          const taskDb = a.owner && (await dbOfPerson(cfg, a.owner));
-          if (!taskDb) { out.unassigned.push(`${p.name} MoM: ${a.title}${a.owner ? ` (@${a.owner}?)` : ""}`); continue; }
-          if (await addTask(taskDb, p, a.title, { source: "MoM", due: a.due })) out.tasks++;
+      const started = new Date().toISOString(), all = "1970-01-01T00:00:00.000Z";
+      for (const id of p.momDb ? await dbPagesSince(p.momDb, all) : await meetingPages(p.momPage!, all)) for (const line of actionItems(await blocksOf(id))) seen[momHash(id, line)] = 1;
+      await setCursor(`mom:${p.momDb ?? p.momPage}`, started);
+      out.skipped.push(`${p.name}: baselined`);
+    } catch (e) { out.errors.push(`${p.name} baseline: ${(e as Error).message}`); }
+  }
+  await d.settings.updateOne({ _id: "teamSyncMoms" }, { $set: { seen, updatedAt: new Date() } }, { upsert: true });
+}
+
+/** MoM -> tasks. Per brand, per meeting page edited since the last run. Safe to re-run: every handled line is remembered (settings "teamSyncMoms",
+ *  keyed by page + line), so editing an old MoM never re-creates a task someone already finished. A failure on one line is reported and the
+ *  brand's cursor is held back, so the next run retries it instead of skipping it. */
+export async function syncMoms(cfg: Config, out: Report, only?: string, deadline = Date.now() + 50_000) {
+  const cur = await cursors(), d = await db();
+  const seen: Record<string, number> = (await d.settings.findOne({ _id: "teamSyncMoms" }))?.seen ?? {};
+  const names = [...new Set([...(cfg.team ?? []).map((m) => m.name.split(/\s+/)[0]), ...(await allDbs()).filter((x) => /tasks?\b/i.test(x.title)).map((x) => x.title.split(/\s+/)[0])])].filter((n) => n.length > 2 && !/^hav$/i.test(n));
+  for (const p of await loadProjects(cfg, only)) {
+    if (!p.momDb && !p.momPage) { out.skipped.push(`${p.name}: no "Brand MOM" link in Project Status, MoM tasks not synced`); continue; }
+    if (Date.now() > deadline) { out.skipped.push(`${p.name} MoM: out of time, next run continues`); continue; }
+    try {
+      const key = `mom:${p.momDb ?? p.momPage}`, started = new Date().toISOString();
+      const since = cur[key] ?? new Date(Date.now() - 86400_000).toISOString(); // a brand with no cursor yet (new in Project Status): just the last day. Existing brands are baselined by baselineMoms
+      const ids = p.momDb ? await dbPagesSince(p.momDb, since) : await meetingPages(p.momPage!, since);
+      let clean = true;
+      const roles = cfg.roles ?? DEFAULT_ROLES;
+      for (const id of ids) {
+        const hashOf = (line: string) => momHash(id, line);
+        const lines = actionItems(await blocksOf(id)).filter((l) => !seen[hashOf(l)]);
+        // AI reads the meeting's new lines in one call; if it is off, over quota or unsure, the keyword rules below do the same job
+        const ai = lines.length && aiOn() ? await classifyItems(p.name, lines, names, roles).catch((e) => { out.skipped.push(`${p.name} MoM: AI unavailable (${(e as Error).message}), keyword rules used`); return null; }) : null;
+        for (const [k, line] of lines.entries()) {
+          const h = hashOf(line);
+          if (Date.now() > deadline) { clean = false; break; }
+          try {
+            const x = ai?.[k];
+            const a: { title: string; owners: string[]; due?: string; role?: string } | null = x ? (x.ours ? { title: x.title, owners: x.assignee ? [x.assignee] : [], role: x.role } : null) : parseMomItem(line, names);
+            if (!a) { seen[h] = 1; continue; } // the client's action item, not ours
+            if (!a.owners.length) { // route by kind of work: graphic -> GDs, ads -> performance team ...; rotates inside a role
+              const role = a.role ?? roleFor(a.title), pool = role ? roles[role] : undefined;
+              if (pool?.length) { const n = +(cur[`rr:${role}`] ?? 0); a.owners = [pool[n % pool.length]]; cur[`rr:${role}`] = String(n + 1); await setCursor(`rr:${role}`, String(n + 1)); }
+              else if (p.owner) a.owners = [p.owner];
+            }
+            if (!a.owners.length) { out.unassigned.push(`${p.name} MoM: ${a.title}`); seen[h] = 1; continue; }
+            for (const o of a.owners) {
+              const taskDb = await dbOfPerson(cfg, o);
+              if (!taskDb) { out.unassigned.push(`${p.name} MoM: ${a.title} (@${o}: no task database found)`); continue; }
+              if (await addTask(taskDb, p, tagged(o, a.title), { source: "MoM", due: a.due, body: `${line}\n\nFrom the ${p.name} MoM.` })) out.tasks++;
+            }
+            seen[h] = 1;
+          } catch (e) { clean = false; out.errors.push(`${p.name} mom "${line.slice(0, 50)}": ${(e as Error).message}`); }
         }
+        if (!clean) break;
       }
-      await setCursor(`mom:${p.momDb}`, started);
+      await d.settings.updateOne({ _id: "teamSyncMoms" }, { $set: { seen, updatedAt: new Date() } }, { upsert: true });
+      if (clean) await setCursor(key, started);
     } catch (e) { out.errors.push(`${p.name} mom: ${(e as Error).message}`); }
   }
 }
 
 // ---- 3. weekly checklist for every team member (the config's "team", else the members of #all-havstrategy found by name) ----
 async function teamDbs(cfg: Config): Promise<{ name: string; db: string }[]> {
+  if (testing) { const db = await dbOfPerson(cfg, TEST_ONLY); return db ? [{ name: TEST_ONLY, db }] : []; }
   if (cfg.team?.length) return cfg.team.map((m) => ({ name: m.name, db: m.taskDb }));
   const hq = (await slack("conversations.list", { types: "public_channel,private_channel", exclude_archived: "true", limit: "999" })).channels.find((c: { name: string }) => c.name === "all-havstrategy");
   if (!hq) throw new Error('no #all-havstrategy channel to read the team from; add "team" to TEAM_SYNC_CONFIG');
@@ -222,7 +321,7 @@ export async function weeklyChecklists(cfg: Config, out: Report) {
   const title = `Weekly checklist — week of ${weekKey(new Date())}`;
   let team;
   try { team = await teamDbs(cfg); } catch (e) { out.errors.push(`weekly team: ${(e as Error).message}`); return; }
-  for (const mem of team) {
+  for (const mem of testing ? team.filter((m, i) => team.findIndex((x) => x.db === m.db) === i) : team) { // testing: everyone maps to one database, one checklist
     try {
       const s = await schemaOf(mem.db), tp = titleProp(s), sk = statusKey(s), dk = assignedKey(s);
       if (await find(mem.db, { property: tp, title: { equals: title } })) continue;

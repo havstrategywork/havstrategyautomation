@@ -4,10 +4,10 @@
 // Pure functions only (no network) so lib/teamSync.test.ts can run them; the I/O lives in lib/teamSyncRun.ts.
 
 export type Member = { name: string; slackId: string; taskDb: string };
-export type Project = { name: string; channel?: string /* only if the Slack channel isn't "<name>-x-havstrategy" */; projectPage: string; logDb?: string; momDb?: string };
+export type Project = { name: string; channel?: string /* only if the Slack channel isn't "<name>-x-havstrategy" */; projectPage: string; logDb?: string; momDb?: string; momPage?: string /* the brand's "<Brand> MoM" page, found via Project Status "Brand MOM" */; owner?: string /* team member who gets this brand's HavStrategy-side MoM items; set in TEAM_SYNC_CONFIG */ };
 /** TEAM_SYNC_CONFIG "projects" entries only OVERRIDE what is auto-found (Project Status rows, "<name>-x-havstrategy" channels, "<name> ... Log" databases). */
 export type Override = Partial<Project> & { name: string; skip?: boolean /* leave this project out entirely */ };
-export type Config = { team?: Member[] /* optional: people are found by name in Notion when absent */; projects: Override[]; weeklyChecklist?: string[] };
+export type Config = { team?: Member[] /* optional: people are found by name in Notion when absent */; projects: Override[]; weeklyChecklist?: string[]; roles?: Record<string, string[]> /* overrides DEFAULT_ROLES */ };
 
 /** TEAM_SYNC_CONFIG env (JSON). Throws a readable message so a bad paste is obvious in the cron response. */
 export function parseConfig(raw: string | undefined): Config {
@@ -49,17 +49,54 @@ export function parseActionLine(line: string, now = new Date()): { title: string
   return { title: parts[0].slice(0, 200), owner, due };
 }
 
+const esc = (n: string) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** One MoM action line -> task(s). Real MoMs read "HavStrategy to send the shortlist", "Prateek and Trishla to shoot X", or just "Revise slides".
+ *  Ours = a "@Name" owner, a team first name in the line, or no named subject / "HavStrategy" (then `brandOwner`). Another party as subject
+ *  (the client side) -> null: not our task. owners [] = ours but nobody to give it to. */
+export function parseMomItem(line: string, names: string[], brandOwner?: string, now = new Date()): { title: string; owners: string[]; due?: string } | null {
+  line = line.replace(/^incomplete to-?do item\s*/i, "").replace(/\s*\[\d+\]$/, ""); // Notion's to-do text and footnote marks
+  if (/^no (other|further|additional)\b/i.test(line)) return null;
+  const a = parseActionLine(line, now);
+  if (!a) return null;
+  const sub = a.title.match(/^([^:]{2,60}):\s+(.+)$/) ?? a.title.match(/^([A-Z][\w&.'-]*(?:(?:,|\s+and|\s+&)?\s+[A-Z][\w&.'-]*){0,3})\s+to\s+(.+)$/);
+  const mentioned = (t: string) => names.filter((n) => new RegExp(`\\b${esc(n)}\\b`, "i").test(t));
+  const isUs = (t: string) => /hav\s*strategy|\bhs\b|\bour team\b|\bwe\b|\bboth\b|\bagency\b/i.test(t);
+  let owners = a.owner ? [a.owner] : [], title = a.title;
+  if (sub && !a.owner) {
+    const who = mentioned(sub[1]);
+    if (!who.length && !isUs(sub[1])) return null;
+    owners = who; title = sub[2];
+  }
+  if (!owners.length) owners = mentioned(title);
+  if (!owners.length && brandOwner) owners = [brandOwner];
+  return { title: title.charAt(0).toUpperCase() + title.slice(1), owners: [...new Set(owners)], due: a.due };
+}
+
+/** Who does which kind of work (first names; tasks rotate between the people of a role). Override with TEAM_SYNC_CONFIG "roles". */
+export const DEFAULT_ROLES: Record<string, string[]> = { graphic: ["Aryan", "Hemant"], video: ["Aryan"], website: ["Mayank"], ads: ["Mayank", "Harshita"] };
+// First match wins, so "ad creatives" is graphic work, not ads, and "shoot a reel for the mood board" is video.
+const RULES: [string, RegExp][] = [
+  ["website", /\b(website|web ?site|product pages?|landing pages?|home ?page|shopify|analytics|clarity|pixel|gtm|tracking|access)\b/i],
+  ["video", /\b(reels?|shoot|videos?|edit(ing)?|b-?rolls?|voice ?over|footage|clips?|script)\b/i],
+  ["graphic", /\b(creatives?|carousels?|banners?|logos?|design|mood ?boards?|posters?|thumbnails?|graphics?|visuals?|static|illustrat\w*|animat\w*|word ?mark|letterhead|visiting card)\b/i],
+  ["ads", /\b(ads?|campaigns?|retarget\w*|roas|budget|performance|catalog(ue)?|instagram shop)\b/i],
+];
+/** The kind of work a task is (a key of the roles map), or undefined when no rule fits. */
+export const roleFor = (title: string) => RULES.find(([, re]) => re.test(title))?.[0];
+
 export type SimpleBlock = { type: string; text: string; checked?: boolean };
 
-/** The lines under the first "Action items" heading, up to the next heading. Ticked to-dos are skipped (already done). */
+/** The lines under every "Action items" / "Next steps" / "Follow-ups" heading, each up to the next heading, plus loose to-dos anywhere
+ *  (Notion AI notes and hand-written MoMs both end up in one of those). Ticked to-dos are skipped (already done). */
 export function actionItems(blocks: SimpleBlock[]): string[] {
   const out: string[] = [];
   let on = false;
   for (const b of blocks) {
-    if (/^heading_/.test(b.type)) { if (on) break; on = /action\s*items?/i.test(b.text); continue; }
-    if (on && /^(to_do|bulleted_list_item|numbered_list_item|paragraph)$/.test(b.type) && b.text.trim() && !b.checked) out.push(b.text.trim());
+    if (/^heading_/.test(b.type)) { on = /action\s*items?|next\s*steps?|follow[- ]?ups?/i.test(b.text); continue; }
+    if (!b.text.trim() || b.checked) continue;
+    if (b.type === "to_do" || (on && /^(bulleted_list_item|numbered_list_item|paragraph)$/.test(b.type))) out.push(b.text.trim());
   }
-  return out;
+  return [...new Set(out)];
 }
 
 type StatusDef = { options: { id: string; name: string }[]; groups: { name: string; option_ids: string[] }[] };
@@ -143,6 +180,14 @@ export const taskDbFor = (name: string, dbs: { id: string; title: string }[], no
 /** A message's text for the log: its own text, else the names of the files it shares ("" if neither). */
 export const messageText = (m: { text?: string; files?: { name?: string }[] }) =>
   (m.text ?? "").trim() || (m.files?.length ? `[file: ${m.files.map((f) => f.name ?? "unnamed").join(", ")}]` : "");
+
+const ACK = new Set("ok okay okk k kk sure thanks thank thx ty tysm you so much a lot got it noted cool great nice perfect awesome sounds good will do alright fine welcome np no problem received understood done".split(" "));
+/** "ok", "thanks!", "got it 👍", "thank you so much :pray:": a pleasantry, not worth a log row. Anything with a real word in it is kept. */
+export const isAck = (text: string) => {
+  if (!text.trim()) return false;
+  const w = text.toLowerCase().replace(/<[^>]*>|:[a-z0-9_+-]+:/g, " ").replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean);
+  return w.length <= 6 && w.every((x) => ACK.has(x));
+};
 
 /** The log database for a brand: title has the brand name and "log" ("Veda Luxe Slack Message Log", "Aureed Client Message Log"). */
 export const logDbFor = (brand: string, dbs: { id: string; title: string }[]) =>

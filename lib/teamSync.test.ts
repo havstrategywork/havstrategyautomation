@@ -1,6 +1,7 @@
 // Run: node --experimental-strip-types lib/teamSync.test.ts
 import assert from "node:assert/strict";
-import { defaultPriority, initialStatus, assignedKey, keyOf, logDbFor, messageText, taskDbFor, reactors, taskTitle, actionItems, channelFor, memberByName, parseActionLine, parseConfig, parseTodo, propValue, titleProp, weekKey } from "./teamSync.ts";
+import { normalizeAi, parseAiLines } from "./aiTasks.ts";
+import { defaultPriority, initialStatus, assignedKey, keyOf, logDbFor, messageText, isAck, parseMomItem, roleFor, taskDbFor, reactors, taskTitle, actionItems, channelFor, memberByName, parseActionLine, parseConfig, parseTodo, propValue, titleProp, weekKey } from "./teamSync.ts";
 
 assert.deepEqual(parseTodo("todo: send <@U1> the <https://x.com/a|report> by Friday"), { title: "send the report by Friday", mentions: ["U1"] });
 assert.deepEqual(parseTodo("Action:  fix CRO <@U1> <@U2>"), { title: "fix CRO", mentions: ["U1", "U2"] });
@@ -18,7 +19,7 @@ const blocks = [
   { type: "heading_2", text: "Action Items" }, { type: "to_do", text: "A — @Akshit", checked: false }, { type: "to_do", text: "done one", checked: true },
   { type: "bulleted_list_item", text: "B" }, { type: "heading_2", text: "Next" }, { type: "to_do", text: "not me either" },
 ];
-assert.deepEqual(actionItems(blocks), ["A — @Akshit", "B"]);
+assert.deepEqual(actionItems(blocks), ["A — @Akshit", "B", "not me either"]); // loose to-dos count wherever they sit
 assert.deepEqual(actionItems([{ type: "paragraph", text: "no heading" }]), []);
 
 const schema = { Name: { type: "title" }, Status: { type: "status" }, URL: { type: "url" }, Project: { type: "relation" }, Src: { type: "select" } };
@@ -77,4 +78,32 @@ const pri = { priority: { type: "status", status: { options: [{ id: "1", name: "
 assert.deepEqual(defaultPriority(pri), ["priority", "Low priority"]);
 assert.deepEqual(defaultPriority({ "Priority Status": { type: "select", select: { options: [{ name: "High" }, { name: "Low" }] } } }), ["Priority Status", "Low"]);
 assert.equal(defaultPriority({ Name: { type: "title" } }), undefined);
+for (const t of ["ok", "Thanks!", "thank you so much :pray:", "Got it 👍", "<@U1> noted, thanks", "👍"]) assert.ok(isAck(t), t);
+for (const t of ["ok but can we move the shoot to Friday", "thanks, one more thing", "[file: a.pdf]", "yes", ""]) assert.ok(!isAck(t), t);
+const names = ["Akshit", "Shreya"];
+assert.deepEqual(parseMomItem("HavStrategy to send the shortlist", names, "Shreya"), { title: "Send the shortlist", owners: ["Shreya"], due: undefined });
+assert.deepEqual(parseMomItem("Akshit and Shreya to fix the calendar", names), { title: "Fix the calendar", owners: ["Akshit", "Shreya"], due: undefined });
+assert.equal(parseMomItem("Prateek and Trishla to shoot lift reel", names, "Shreya"), null);
+assert.deepEqual(parseMomItem("Revise myth slides", names, "Shreya")?.owners, ["Shreya"]);
+assert.deepEqual(parseMomItem("Revise myth slides", names)?.owners, []);
+assert.deepEqual(parseMomItem("Share reel to the client", names, "Shreya")?.owners, ["Shreya"]);
+assert.deepEqual(parseMomItem("Fix CRO — @Akshit — 20 Dec", names, "Shreya", new Date(2026, 11, 15)), { title: "Fix CRO", owners: ["Akshit"], due: "2026-12-20" });
+assert.deepEqual(parseMomItem("Incomplete to-do itemHavStrategy creative team: Review the creatives.", names, "Shreya")?.owners, ["Shreya"]);
+assert.equal(parseMomItem("Incomplete to-do itemPruthvi and Aprajita: Prepare examples", names, "Shreya"), null);
+assert.equal(parseMomItem("Open issue: Clarify the Meta access process", names, "Shreya"), null);
+assert.equal(parseMomItem("No other priority items were raised. [1]", names, "Shreya"), null);
+for (const [t, r] of [["Refine ad creatives for go-live", "graphic"], ["Shoot a reel", "video"], ["Add dimensions to product pages", "website"], ["Start retargeting on Meta", "ads"], ["Book a call", undefined]] as const) assert.equal(roleFor(t), r, t);
+assert.deepEqual(actionItems([
+  { type: "heading_4", text: "Summary" }, { type: "paragraph", text: "talked" },
+  { type: "heading_4", text: "Action items" }, { type: "bulleted_list_item", text: "A" }, { type: "to_do", text: "B", checked: true }, { type: "to_do", text: "C" },
+  { type: "heading_4", text: "Notes" }, { type: "paragraph", text: "x" }, { type: "to_do", text: "D" },
+  { type: "heading_2", text: "Next steps" }, { type: "numbered_list_item", text: "E" }, { type: "to_do", text: "A" },
+]), ["A", "C", "D", "E"]);
+const L = ["Send the deck", "Client to share logins"], R = ["graphic", "ads"];
+assert.deepEqual(normalizeAi({ items: [{ i: 1, ours: true, title: " Send the deck to Priya ", assignee: "shreya", role: "graphic" }, { i: 2, ours: false, title: "", assignee: "Nobody", role: "x" }] }, L, ["Shreya"], R),
+  [{ ours: true, title: "Send the deck to Priya", assignee: "Shreya", role: "graphic" }, { ours: false, title: "Client to share logins", assignee: undefined, role: undefined }]);
+assert.equal(normalizeAi({ items: [{ i: 1, ours: true, title: "x" }] }, L, [], R), null); // a dropped line -> rules for the whole meeting
+assert.deepEqual(parseAiLines("Y|Send deck|Shreya|graphic\nnoise\nn|Share logins | and keys|-|-", 0).items.map((x) => [x.i, x.ours, x.title, x.assignee, x.role]), [[1, true, "Send deck", "Shreya", "graphic"], [2, false, "Share logins|and keys", undefined, undefined]]);
+assert.equal(normalizeAi("nope", L, [], R), null);
+assert.deepEqual(parseMomItem("Agency to share the portfolio", names, "Shreya")?.owners, ["Shreya"]);
 console.log("teamSync ok");
