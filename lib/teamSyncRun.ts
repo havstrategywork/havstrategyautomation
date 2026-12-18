@@ -70,14 +70,14 @@ async function dbOfPerson(cfg: Config, name: string): Promise<string | undefined
 async function loadProjects(cfg: Config, only?: string): Promise<Project[]> {
   const dbs = await allDbs(), ps = dbs.find((d) => /^project status/i.test(d.title));
   if (!ps) throw new Error('No "Project Status" database visible to the Notion integration (share the Project Status page with it)');
-  const rows = ((await notionApi(`/databases/${ps.id}/query`, "POST", { page_size: 100 })) as { results: { id: string; properties: Record<string, { type: string; title?: { plain_text: string }[]; rich_text?: { href?: string | null }[] }> }[] }).results;
+  const rows = ((await notionApi(`/databases/${ps.id}/query`, "POST", { page_size: 100 })) as { results: { id: string; properties: Record<string, { type: string; title?: { plain_text: string }[]; rich_text?: { href?: string | null }[]; multi_select?: { name: string }[] }> }[] }).results;
   return rows.flatMap((r) => {
     const name = (Object.values(r.properties).find((x) => x.type === "title")?.title ?? []).map((t) => t.plain_text).join("").trim();
     if (!name || SKIP.has(norm(name)) || /^(hs|all brands)$/i.test(name) || (only && norm(only) !== norm(name))) return [];
     const o = cfg.projects.find((x) => norm(x.name) === norm(name));
     if (o?.skip) return [];
     const momHref = r.properties["Brand MOM"]?.rich_text?.find((t) => t.href)?.href?.replace(/-/g, "").match(/[0-9a-f]{32}/i)?.[0]; // "Project Status" > Brand MOM links the brand's MoM page
-    return [{ name, projectPage: r.id, channel: o?.channel, logDb: o?.logDb ?? logDbFor(name, dbs), momDb: o?.momDb, momPage: o?.momPage ?? momHref, owner: o?.owner }];
+    return [{ name, projectPage: r.id, channel: o?.channel, logDb: o?.logDb ?? logDbFor(name, dbs), momDb: o?.momDb, momPage: o?.momPage ?? momHref, owner: o?.owner, team: (r.properties.Team?.multi_select ?? []).map((x) => x.name).concat(o?.team ?? []).filter(Boolean) }];
   });
 }
 
@@ -340,8 +340,8 @@ async function tasksFromLines(cfg: Config, out: Report, p: Project, id: string, 
       const a: { title: string; owners: string[]; due?: string; role?: string } | null = x ? (x.ours ? { title: x.title, owners: x.assignee ? [x.assignee] : [], role: x.role } : null) : parseMomItem(line, names);
       if (!a) { seen[h] = 1; continue; } // the client's action item, not ours
       if (!a.owners.length) { // route by kind of work: graphic -> GDs, ads -> performance team ...; rotates inside a role
-        const role = a.role ?? roleFor(a.title), pool = role ? roles[role] : undefined;
-        if (pool?.length) { const n = +(cur[`rr:${role}`] ?? 0); a.owners = [pool[n % pool.length]]; cur[`rr:${role}`] = String(n + 1); await setCursor(`rr:${role}`, String(n + 1)); }
+        const role = a.role ?? roleFor(a.title), mine = p.team?.length ? p.team.map(norm) : undefined, pool = role ? roles[role]?.filter((n) => !mine || mine.includes(norm(n))) : undefined;
+        if (pool?.length) { const k = `rr:${mine ? p.name + ":" : ""}${role}`, n = +(cur[k] ?? 0); a.owners = [pool[n % pool.length]]; cur[k] = String(n + 1); await setCursor(k, String(n + 1)); }
         else if (p.owner) a.owners = [p.owner];
       }
       if (!a.owners.length) { out.unassigned.push(`${p.name} ${source}: ${a.title}`); seen[h] = 1; continue; }

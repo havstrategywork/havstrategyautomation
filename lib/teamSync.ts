@@ -4,7 +4,7 @@
 // Pure functions only (no network) so lib/teamSync.test.ts can run them; the I/O lives in lib/teamSyncRun.ts.
 
 export type Member = { name: string; slackId: string; taskDb: string };
-export type Project = { name: string; channel?: string /* only if the Slack channel isn't "<name>-x-havstrategy" */; projectPage: string; logDb?: string; momDb?: string; momPage?: string /* the brand's "<Brand> MoM" page, found via Project Status "Brand MOM" */; owner?: string /* team member who gets this brand's HavStrategy-side MoM items; set in TEAM_SYNC_CONFIG */ };
+export type Project = { name: string; channel?: string /* only if the Slack channel isn't "<name>-x-havstrategy" */; projectPage: string; logDb?: string; momDb?: string; momPage?: string /* the brand's "<Brand> MoM" page, found via Project Status "Brand MOM" */; owner?: string /* team member who gets this brand's HavStrategy-side MoM items; set in TEAM_SYNC_CONFIG */; team?: string[] /* first names working on this brand: role-routed tasks go ONLY to these people; unset = everyone in the role */ };
 /** TEAM_SYNC_CONFIG "projects" entries only OVERRIDE what is auto-found (Project Status rows, "<name>-x-havstrategy" channels, "<name> ... Log" databases). */
 export type Override = Partial<Project> & { name: string; skip?: boolean /* leave this project out entirely */ };
 export type Config = { team?: Member[] /* optional: people are found by name in Notion when absent */; projects: Override[]; weeklyChecklist?: string[]; roles?: Record<string, string[]> /* overrides DEFAULT_ROLES */ };
