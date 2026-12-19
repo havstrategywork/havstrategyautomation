@@ -414,5 +414,70 @@ export async function weeklyChecklists(cfg: Config, out: Report) {
   }
 }
 
+// ---- 3. Client feedback pages -> tasks ("Client Feedback" database: one row per brand, weekly child pages with an "Action items" table: Action item | Owner | Due date | Status) ----
+// Owner is usually a team or a role ("Performance Marketing", "Creative Team"), sometimes a name. Names win; otherwise each matched role rotates inside the brand's Team column.
+const FB_ROLES: [string, RegExp][] = [["ads", /performance|\bads?\b|campaign|paid/i], ["website", /website|\bcro\b|develop|\bweb\b/i], ["video", /video|reel|edit/i], ["graphic", /creative|design|graphic/i], ["account", /account/i]];
+const ACCOUNT = ["Shreya", "Ishika"]; // the managers: "Account / Client Coordination" items
+const cellText = (c: { plain_text: string }[]) => c.map((t) => t.plain_text).join("").trim();
+
+/** `dry` only reports what it would create. `days` re-reads pages edited in the last N days (the handled-lines ledger makes that safe); without it a run reads
+ *  pages edited since the last run, and the very first run just sets that starting point (so the existing backlog is not turned into tasks by surprise). */
+export async function syncFeedbackTasks(cfg: Config, out: Report, opts: { dry?: boolean; days?: number; only?: string } = {}, deadline = Date.now() + 50_000) {
+  const fbDb = (await allDbs()).find((x) => /^client feedback/i.test(x.title));
+  if (!fbDb) { out.skipped.push('No "Client Feedback" database visible to the Notion integration'); return; }
+  const cur = await cursors(), key = `fbtasks:${fbDb.id}`, started = new Date().toISOString();
+  if (!opts.days && !cur[key] && !opts.dry) { await setCursor(key, started); out.skipped.push("Client feedback tasks: starting from now (use ?job=feedback&days=14 to also read existing pages)"); return; }
+  const since = opts.days ? new Date(Date.now() - opts.days * 86400_000).toISOString() : cur[key] ?? new Date(Date.now() - 14 * 86400_000).toISOString();
+  const d = await db(), seen: Record<string, number> = (await d.settings.findOne({ _id: "teamSyncMoms" }))?.seen ?? {};
+  const projects = await loadProjects(cfg, opts.only), names = await teamNames(cfg), roles = cfg.roles ?? DEFAULT_ROLES;
+  const rows = (await notionApi(`/databases/${fbDb.id}/query`, "POST", { page_size: 100 })) as { results: { id: string; properties: Record<string, { type: string; title?: { plain_text: string }[] }> }[] };
+  let clean = true;
+  for (const row of rows.results) {
+    const brand = (Object.values(row.properties).find((x) => x.type === "title")?.title ?? []).map((t) => t.plain_text).join("").trim();
+    const p = projects.find((x) => norm(x.name) === norm(brand));
+    if (!p) continue; // skipped in config, or not a project
+    if (Date.now() > deadline) { out.skipped.push(`${p.name} feedback: out of time, next run continues`); clean = false; continue; }
+    try {
+      const kids = (await notionApi(`/blocks/${row.id}/children?page_size=100`, "GET")) as { results: { id: string; type: string; last_edited_time: string; child_page?: { title: string } }[] };
+      for (const page of kids.results.filter((k) => k.type === "child_page" && k.last_edited_time >= since)) {
+        const top = ((await notionApi(`/blocks/${page.id}/children?page_size=100`, "GET")) as { results: { id: string; type: string; heading_2?: { rich_text: { plain_text: string }[] } }[] }).results;
+        const at = top.findIndex((b) => b.type === "heading_2" && /action items/i.test(cellText(b.heading_2!.rich_text)));
+        const table = at < 0 ? undefined : top.slice(at + 1).find((b) => b.type === "table" || b.type === "heading_2");
+        if (!table || table.type !== "table") continue;
+        const trs = ((await notionApi(`/blocks/${table.id}/children?page_size=100`, "GET")) as { results: { table_row: { cells: { plain_text: string }[][] } }[] }).results.slice(1); // 1st row = header
+        for (const tr of trs) {
+          const [item, owner = "", due = "", status = ""] = tr.table_row.cells.map(cellText);
+          if (!item || /done|complete/i.test(status)) continue;
+          const h = momHash(page.id, item);
+          if (seen[h]) continue;
+          const named = names.filter((n) => new RegExp(`\\b${n}\\b`, "i").test(owner));
+          const kinds = named.length ? [] : FB_ROLES.filter(([, re]) => re.test(owner)).map(([r]) => r);
+          if (!named.length && !kinds.length && /manage|coordinat|client|communicat|slack/i.test(owner)) kinds.push("account"); // a bare "Manager" / "Coordination" = the managers
+          const who = [...named];
+          for (const k of kinds) {
+            const mine = p.team?.length ? p.team.map(norm) : undefined, pool = (k === "account" ? ACCOUNT : roles[k] ?? []).filter((n) => !mine || mine.includes(norm(n)));
+            if (!pool.length) { out.unassigned.push(`${p.name} feedback: ${item} (${owner}: nobody on the brand's Team for "${k}")`); continue; }
+            const ck = `rr:fb:${p.name}:${k}`, n = +(cur[ck] ?? 0); who.push(pool[n % pool.length]); cur[ck] = String(n + 1); if (!opts.dry) await setCursor(ck, String(n + 1));
+          }
+          if (!who.length && p.owner) who.push(p.owner);
+          if (!who.length) { out.unassigned.push(`${p.name} feedback: ${item} (owner "${owner}")`); seen[h] = 1; continue; }
+          const body = `${item}\n\nFrom the client feedback "${page.child_page?.title ?? ""}" (${p.name}). Owner in the feedback: ${owner || "-"} · Due: ${due || "-"}\nhttps://www.notion.so/${page.id.replace(/-/g, "")}`;
+          for (const o of new Set(who)) {
+            const taskDb = await dbOfPerson(cfg, o);
+            if (!taskDb) { out.unassigned.push(`${p.name} feedback: ${item} (@${o}: no task database found)`); continue; }
+            if (opts.dry) { out.skipped.push(`would create for ${o}: [${p.name}] ${item.slice(0, 80)} (owner: ${owner})`); continue; }
+            if (await addTask(taskDb, p, tagged(o, item.slice(0, 200)), { source: "Client Feedback", body })) out.tasks++;
+          }
+          if (!opts.dry) seen[h] = 1;
+        }
+      }
+    } catch (e) { clean = false; out.errors.push(`${p.name} feedback tasks: ${(e as Error).message}`); }
+  }
+  if (!opts.dry) {
+    await d.settings.updateOne({ _id: "teamSyncMoms" }, { $set: { seen, updatedAt: new Date() } }, { upsert: true });
+    if (clean && !opts.days) await setCursor(key, started);
+  }
+}
+
 export type Report = { logged: number; tasks: number; feedback: number; checklists: number; unassigned: string[]; skipped: string[]; errors: string[] };
 export const newReport = (): Report => ({ logged: 0, tasks: 0, feedback: 0, checklists: 0, unassigned: [], skipped: [], errors: [] });
