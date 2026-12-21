@@ -50,12 +50,15 @@ export function parseActionLine(line: string, now = new Date()): { title: string
 }
 
 const esc = (n: string) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Discussion notes: past-tense openers ("Discussed pricing", "Client liked the reel"), questions. */
+const TALK = /^(discuss(ed|ion)|talked|spoke|mentioned|noted|reviewed|explained|shared that|informed|updated|asked (about|whether|if)|(client|they|he|she|team|we)\s+(said|felt|liked|loved|wants?ed|discussed|mentioned|noted|asked|was|were|had|is|are)\b)|\?\s*$/i;
 /** One MoM action line -> task(s). Real MoMs read "HavStrategy to send the shortlist", "Prateek and Trishla to shoot X", or just "Revise slides".
  *  Ours = a "@Name" owner, a team first name in the line, or no named subject / "HavStrategy" (then `brandOwner`). Another party as subject
  *  (the client side) -> null: not our task. owners [] = ours but nobody to give it to. */
 export function parseMomItem(line: string, names: string[], brandOwner?: string, now = new Date()): { title: string; owners: string[]; due?: string } | null {
   line = line.replace(/^incomplete to-?do item\s*/i, "").replace(/\s*\[\d+\]$/, ""); // Notion's to-do text and footnote marks
   if (/^no (other|further|additional)\b/i.test(line)) return null;
+  if (TALK.test(line.trim())) return null; // a discussion point or question, not something to do
   const a = parseActionLine(line, now);
   if (!a) return null;
   const sub = a.title.match(/^([^:]{2,60}):\s+(.+)$/) ?? a.title.match(/^([A-Z][\w&.'-]*(?:(?:,|\s+and|\s+&)?\s+[A-Z][\w&.'-]*){0,3})\s+to\s+(.+)$/);

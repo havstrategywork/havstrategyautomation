@@ -5,7 +5,7 @@ import { notify } from "@/lib/notify";
 import { SALES_OBJECTIVES, summaryMessage, toBrand, type Brand, type Insight } from "@/lib/adsReport";
 
 // cron-job.org hits this with `Authorization: Bearer $CRON_SECRET`.
-// Reports yesterday (or last Monday-Sunday with ?period=weekly) for every ad account the META_ADS_TOKEN system user can see (minus META_ADS_SKIP names), one Slack post with a row per brand, Sales-objective campaigns only: spend, reach, frequency, add to cart, checkouts, purchases, outbound CTR.
+// Reports yesterday (last Monday-Sunday with ?period=weekly, last calendar month with ?period=monthly) for every ad account the META_ADS_TOKEN system user can see (minus META_ADS_SKIP names), one Slack post with a row per brand, Sales-objective campaigns only: spend, reach, frequency, add to cart, checkouts, purchases, ROAS, outbound CTR.
 // `?dry=1` returns the message and raw numbers without posting.
 type Acct = { id: string; name: string; currency: string; timezone_name: string };
 
@@ -23,9 +23,10 @@ export async function GET(req: Request) {
   }
   const accounts = (list.data?.data ?? []).filter((a) => !skip.some((s) => a.name.toLowerCase().includes(s))).sort((a, b) => a.name.localeCompare(b.name));
 
-  // Each ad account's own "yesterday" / "last Monday-Sunday" (its timezone), so it matches Ads Manager. ?period=weekly is the Monday report.
-  const weekly = new URL(req.url).searchParams.get("period") === "weekly";
-  const date_preset = weekly ? "last_week_mon_sun" : "yesterday";
+  // Each ad account's own "yesterday" / "last Monday-Sunday" (its timezone), so it matches Ads Manager. ?period=weekly is the Monday report, ?period=monthly the 1st-of-month one.
+  const p = new URL(req.url).searchParams.get("period");
+  const period = p === "weekly" || p === "monthly" ? p : "daily";
+  const date_preset = { daily: "yesterday", weekly: "last_week_mon_sun", monthly: "last_month" }[period]; // monthly: schedule it for the 1st
   const failed: string[] = [], brands: Brand[] = [];
   for (const a of accounts) { // sequential: keeps Meta rate limits happy
     // Sales campaigns only: list the campaigns that delivered in the period with their objective, then ask for the account totals of just those
@@ -34,17 +35,17 @@ export async function GET(req: Request) {
     if (!camps.ok) { failed.push(`${a.name}: ${camps.error}`); continue; }
     const ids = (camps.data?.data ?? []).filter((c) => SALES_OBJECTIVES.has(c.objective ?? "")).map((c) => c.campaign_id!);
     const fallback = new Date(Date.now() - 864e5).toLocaleDateString("en-CA", { timeZone: a.timezone_name });
-    const span = camps.data?.data[0]; // any campaign row carries the period's dates, so an idle weekly report still shows Mon-Sun
+    const span = camps.data?.data[0]; // any campaign row carries the period's dates, so an idle weekly/monthly report still shows its full range
     if (!ids.length) { brands.push(toBrand(a, span && { date_start: span.date_start, date_stop: span.date_stop }, fallback)); continue; }
     const r = await graphGet<{ data: Insight[] }>(`/${a.id}/insights`, {
-      level: "account", fields: "spend,impressions,reach,frequency,actions,outbound_clicks_ctr", date_preset, access_token: token,
+      level: "account", fields: "spend,impressions,reach,frequency,actions,outbound_clicks_ctr,purchase_roas", date_preset, access_token: token,
       filtering: JSON.stringify([{ field: "campaign.id", operator: "IN", value: ids }]),
     });
     if (!r.ok) { failed.push(`${a.name}: ${r.error}`); continue; }
     brands.push(toBrand(a, r.data?.data[0], fallback));
   }
 
-  const msg = summaryMessage(brands, weekly ? "weekly" : "daily");
+  const msg = summaryMessage(brands, period);
   if (new URL(req.url).searchParams.has("dry")) return NextResponse.json({ msg, brands, failed });
   const res = await fetch(hook, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(msg), signal: AbortSignal.timeout(10_000) }).catch(() => null);
   if (!res?.ok) failed.push(`Slack ${res?.status ?? "unreachable"}`);

@@ -92,11 +92,11 @@ async function setCursor(key: string, value: string) {
 export async function addTask(taskDb: string, project: Project | undefined, title: string, extra: { link?: string; source: string; due?: string; anyStatus?: boolean; body?: string }) {
   const s = await schemaOf(taskDb), tp = titleProp(s), sk = statusKey(s), dk = assignedKey(s), pr = defaultPriority(s);
   const byLink = extra.link && s["Slack Message URL"]?.type === "url";
-  const dup: unknown[] = byLink ? [{ property: "Slack Message URL", url: { equals: extra.link } }] : [{ property: tp, title: { equals: title } }];
-  if (!byLink) {
-    if (project && s["Project"]?.type === "relation") dup.push({ property: "Project", relation: { contains: project.projectPage } });
-    if (sk && !extra.anyStatus) dup.push({ property: sk, status: { does_not_equal: "Done" } });
-  }
+  if (byLink && await find(taskDb, { property: "Slack Message URL", url: { equals: extra.link } })) return false;
+  // Same title on the same project while still open is the same task even with a different link: the same MoM lives in Notion AND is posted in Slack.
+  const dup: unknown[] = [{ property: tp, title: { equals: title } }];
+  if (project && s["Project"]?.type === "relation") dup.push({ property: "Project", relation: { contains: project.projectPage } });
+  if (sk && !extra.anyStatus) dup.push({ property: sk, status: { does_not_equal: "Done" } });
   if (await find(taskDb, { and: dup })) return false;
   await createPage(taskDb, {
     ...propValue(s, tp, title), ...propValue(s, "Project", project?.projectPage), ...(sk ? propValue(s, sk, initialStatus(s[sk].status)) : {}),

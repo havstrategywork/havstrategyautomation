@@ -29,14 +29,16 @@ for (const want of [
 assert.ok(JSON.stringify(slackMessage(toReport({ name: "X", currency: "INR" }, undefined, [], "2026-12-11"))).includes("No ad delivery"));
 
 // one row per brand: spend, reach, frequency, ATC, checkouts, purchases, outbound CTR; idle accounts only get a footnote
-const live: Insight = { spend: "1229.57", reach: "44546", frequency: "1.0371", date_start: "2026-12-13", date_stop: "2026-12-13", outbound_clicks_ctr: [{ action_type: "outbound_click", value: "0.5412" }],
+const live: Insight = { spend: "1229.57", reach: "44546", frequency: "1.0371", date_start: "2026-12-13", date_stop: "2026-12-13", outbound_clicks_ctr: [{ action_type: "outbound_click", value: "0.5412" }], purchase_roas: [{ action_type: "omni_purchase", value: "2.345" }],
   actions: [{ action_type: "add_to_cart", value: "3" }, { action_type: "initiate_checkout", value: "2" }, { action_type: "purchase", value: "1" }] };
 const sm = JSON.stringify(summaryMessage([toBrand({ name: "Svam", currency: "INR" }, undefined, "2026-12-13"), toBrand({ name: "Auroki- New ad account", currency: "INR" }, live, "2026-12-13")]));
-for (const want of ["daily report · Sales campaigns", "Sun 13 Dec 2026 · 1 of 2 accounts delivering", "Purchases", "Outbound CTR", "Auroki- New ad account", "₹1,229.57", "44,546", "1.04", "0.54%", "No Sales-campaign delivery: Svam"]) assert.ok(sm.includes(want), `summary missing: ${want}`);
+for (const want of ["daily report · Sales campaigns", "Sun 13 Dec 2026 · 1 of 2 accounts delivering", "Purchases", "Outbound CTR", "ROAS", "2.35x", "Auroki- New ad account", "₹1,229.57", "44,546", "1.04", "0.54%", "No Sales-campaign delivery: Svam"]) assert.ok(sm.includes(want), `summary missing: ${want}`);
 
 // weekly: title + Monday-Sunday range (taken from a delivering brand even when it is not first)
 const wk = JSON.stringify(summaryMessage([toBrand({ name: "Idle", currency: "INR" }, undefined, "2026-12-13"), toBrand({ name: "Live", currency: "INR" }, { ...live, date_start: "2026-12-07", date_stop: "2026-12-13" }, "2026-12-13")], "weekly"));
 for (const want of ["weekly report · Sales campaigns", "Mon 7 Dec – Sun 13 Dec 2026"]) assert.ok(wk.includes(want), `weekly missing: ${want}`);
+const mo = JSON.stringify(summaryMessage([toBrand({ name: "Live", currency: "INR" }, { ...live, date_start: "2026-11-01", date_stop: "2026-11-30" }, "2026-11-30")], "monthly"));
+for (const want of ["monthly report · Sales campaigns", "Sun 1 Nov – Mon 30 Nov 2026"]) assert.ok(mo.includes(want), `monthly missing: ${want}`);
 assert.ok(JSON.stringify(summaryMessage([toBrand({ name: "Idle", currency: "INR" }, undefined, "2026-12-13")])).includes("no Sales-campaign delivery"));
 
 console.log("adsReport ok");

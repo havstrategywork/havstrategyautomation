@@ -4,6 +4,7 @@ export type Insight = {
   ad_name?: string; spend?: string; impressions?: string; reach?: string; frequency?: string;
   inline_link_clicks?: string; clicks?: string; date_start?: string; date_stop?: string; campaign_id?: string; objective?: string; actions?: { action_type: string; value: string }[];
   outbound_clicks_ctr?: { action_type: string; value: string }[]; // Meta's own "Outbound CTR", already a percent
+  purchase_roas?: { action_type: string; value: string }[]; // Meta's own "Purchase ROAS" (purchase value / spend)
 };
 export type Row = { name: string; spend: number; impr: number; linkClicks: number; clicks: number; lpv: number; atc: number; chk: number };
 export type Report = {
@@ -97,7 +98,7 @@ export function slackMessage(r: Report) {
 }
 
 // ---- Compact view: one row per brand (ad account), seven numbers each. This is what the cron route posts. ----
-export type Brand = { name: string; currency: string; date: string; to: string; spend: number; reach: number; frequency: number; atc: number; checkouts: number; purchases: number; outCtr: number };
+export type Brand = { name: string; currency: string; date: string; to: string; spend: number; reach: number; frequency: number; atc: number; checkouts: number; purchases: number; outCtr: number; roas: number };
 
 /** Meta campaign objectives that count as "Sales" (the newer OUTCOME_SALES plus the two legacy ones that old campaigns still carry). */
 export const SALES_OBJECTIVES = new Set(["OUTCOME_SALES", "CONVERSIONS", "PRODUCT_CATALOG_SALES"]);
@@ -108,10 +109,11 @@ export function toBrand(acct: { name: string; currency: string }, t: Insight | u
     name: acct.name.trim(), currency: acct.currency, date: t?.date_start ?? date, to: t?.date_stop ?? t?.date_start ?? date,
     spend: +(t?.spend ?? 0), reach: +(t?.reach ?? 0), frequency: +(t?.frequency ?? 0),
     atc: act(t, "add_to_cart"), checkouts: act(t, "initiate_checkout"), purchases: act(t, "purchase"), outCtr: +(t?.outbound_clicks_ctr?.[0]?.value ?? 0),
+    roas: +(t?.purchase_roas?.[0]?.value ?? 0),
   };
 }
 
-export function summaryMessage(brands: Brand[], kind: "daily" | "weekly" = "daily") {
+export function summaryMessage(brands: Brand[], kind: "daily" | "weekly" | "monthly" = "daily") {
   const title = `Seore Meta Ads: ${kind} report · Sales campaigns`;
   const day = (s: string, weekday = true) => {
     const d = new Date(`${s}T00:00:00Z`), u = { timeZone: "UTC" } as const;
@@ -132,10 +134,10 @@ export function summaryMessage(brands: Brand[], kind: "daily" | "weekly" = "dail
 
   const sym = (c: string) => new Intl.NumberFormat("en", { style: "currency", currency: c }).formatToParts(0).find((p) => p.type === "currency")?.value ?? c;
   const table = [
-    ["Brand", "Spend", "Reach", "Freq.", "ATC", "Checkouts", "Purchases", "Outbound CTR"],
+    ["Brand", "Spend", "Reach", "Freq.", "ATC", "Checkouts", "Purchases", "ROAS", "Outbound CTR"],
     ...live.map((b) => [
       b.name.length > 28 ? `${b.name.slice(0, 27)}…` : b.name, sym(b.currency) + n2(b.spend), n0(b.reach), n2(b.frequency), n0(b.atc), n0(b.checkouts), n0(b.purchases),
-      pct(b.outCtr),
+      b.roas ? `${n2(b.roas)}x` : "-", pct(b.outCtr),
     ]),
   ];
   const w = table[0].map((_, c) => Math.max(...table.map((row) => row[c].length)));

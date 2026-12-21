@@ -3,7 +3,21 @@ import type { Role } from "./roles";
 import type { MailStatus } from "./mail";
 import type { BotEdge, BotNode, Vars } from "./botflow";
 import type { ServiceId, Step } from "./onboarding";
+import type { Snapshot } from "./postReview";
 
+// One post under review. Starts from a Notion task (Internal QC = Pending + Task Link), later joined to the live post found in Meta Business Suite; or, for a
+// post nobody reviewed first, created from Business Suite alone. One thread per post in the internal Slack channel (slackTs).
+export type PostReview = {
+  _id?: ObjectId;
+  brand: string; platform: string; format?: string;
+  notionPageId?: string; notionUrl?: string; taskName?: string; person?: string;
+  caption: string; issues: string[];
+  publishedAt?: Date; postUrl?: string;
+  slackTs?: string; // the pre-review message; snapshots reply in its thread
+  notionDone?: boolean; // the verdict reached the Notion task (false = retry on the next send)
+  snapshots: Snapshot[];
+  createdAt: Date; updatedAt: Date;
+};
 export type Creator = {
   _id?: ObjectId;
   name: string;
@@ -194,6 +208,8 @@ async function setupIndexes(d: ReturnType<MongoClient["db"]>) {
   await d.collection("sessions").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }); // expired sessions delete themselves
   await d.collection("loginAttempts").createIndex({ resetAt: 1 }, { expireAfterSeconds: 0 });
   await d.collection("briefs").createIndex({ status: 1, createdAt: 1 });
+  await d.collection("postReviews").createIndex({ notionPageId: 1 }, { unique: true, partialFilterExpression: { notionPageId: { $type: "string" } } });
+  await d.collection("postReviews").createIndex({ brand: 1, platform: 1, publishedAt: 1 });
   await d.collection("mailThreads").createIndex({ key: 1 }, { unique: true });
   await d.collection("mailThreads").createIndex({ status: 1, updatedAt: -1 });
   await d.collection("botConnections").createIndex({ igId: 1 }, { unique: true });
@@ -227,6 +243,7 @@ export async function db() {
     onboardingSubmissions: d.collection<OnboardingSubmission>("onboardingSubmissions"),
     briefs: d.collection<BriefDoc>("briefs"),
     dealBatches: d.collection<DealBatch>("dealBatches"),
+    postReviews: d.collection<PostReview>("postReviews"),
     mailThreads: d.collection<MailThread>("mailThreads"),
     mailRuns: d.collection<MailRun>("mailRuns"),
     orgs: d.collection<Org>("orgs"),

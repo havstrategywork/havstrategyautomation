@@ -109,4 +109,8 @@ assert.deepEqual(parseMomItem("Agency to share the portfolio", names, "Shreya")?
 assert.deepEqual(slackMomItems("MINUTES OF MEETING (MoM)\n1. PLAN\n• Akshit will share the creator sheet.\n• Anchor creator: 1, about 70K followers.\n• Irina to give short feedback on 5-10 profiles"), ["Akshit will share the creator sheet.", "Irina to give short feedback on 5-10 profiles"]);
 assert.deepEqual(slackMomItems("*MoM – Geltek*\nDiscussed pricing\n*Action Items*\n• Aryan to design the banner\n• [ ] Mayank to fix the site\n- Client to share logo"), ["Aryan to design the banner", "Mayank to fix the site", "Client to share logo"]);
 assert.deepEqual(slackMomItems("hey, ok thanks"), []);
+assert.equal(parseMomItem("Discussed pricing for Q1", ["Akshit"]), null);
+assert.equal(parseMomItem("Client liked the reel", ["Akshit"]), null);
+assert.equal(parseMomItem("Can we reuse the old banner?", ["Akshit"]), null);
+assert.ok(parseMomItem("Akshit to share the sheet", ["Akshit"]));
 console.log("teamSync ok");

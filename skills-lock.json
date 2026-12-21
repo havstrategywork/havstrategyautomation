@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "ad-creative": {
+      "commit": "90606af73c0848bc7d86e011a2e305c83961e0b3",
+      "computedHash": "d5938e4e53e60fc935906faf8288ba17c455632efd1b4b8b95eb99fcee2a268b",
+      "skillPath": "skills/ad-creative/SKILL.md",
+      "source": "coreyhaines31/marketingskills",
+      "sourceType": "github"
+    },
+    "meta-ads-creative": {
+      "commit": "b913db7c795cb07fb98f1851968bdecd56d1290c",
+      "computedHash": "5ffb546f43a68f00990e32f1a98ca4dacea3a2dbabe9fbb3ea66efe922c3ced8",
+      "skillPath": "social-media/meta-ads-creative/SKILL.md",
+      "source": "cdeistopened/skill-stack-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

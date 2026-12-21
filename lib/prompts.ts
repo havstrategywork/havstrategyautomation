@@ -1,12 +1,14 @@
 // The scheduled Claude Cowork prompts. Single source: the /automation page renders them with the real URL + key filled in.
 // Self-contained on purpose (a scheduled Cowork task may not see this repo), so the key rules are repeated here.
 
-export type Kind = "briefs" | "outreach" | "guidelines" | "mail" | "reports";
+export type Kind = "briefs" | "outreach" | "guidelines" | "mail" | "reports" | "competitors" | "postreview";
 export const SCHEDULES: Record<Kind, { title: string; when: string; what: string }> = {
   briefs: { title: "1. Briefs: find creators", when: "Every 30 minutes, 9:00–21:00", what: "Picks up briefs from the New brief chat, hunts and scores creators, posts a shortlist for you to approve." },
   outreach: { title: "2. Outreach: replies & sends", when: "Every hour, 9:00–22:00", what: "One Instagram pass: logs creator replies, negotiates within budget and escalates, THEN sends due first DMs and follow-ups (10 per run, max 75 a day)." },
   mail: { title: "4. Email agent: report to the dashboard", when: "Your existing email schedule (replace its prompt with this one)", what: "The full email agent prompt, now reporting each run to the Email page (negotiations, follow-ups, closed deals). No Instagram, no run lock." },
   reports: { title: "5. Client reports: weekly & monthly", when: "Weekly: Mondays 9:00. Monthly: the 1st, 9:00. Run it in Claude Code (needs Claude in Chrome). It asks you for blockers, context and which paid/SEO channels are in scope first", what: "Builds each client's weekly or monthly PDF from the outreach numbers here plus Meta Business Suite insights, and Meta Ads, Google Ads and SEO (GA4) data for clients confirmed to run them, including the add-to-cart/checkout funnel. Every number is double-checked against its live source before the report is finished. Client-facing and read-only: sends nothing to clients." },
+  competitors: { title: "6. Competitor research", when: "On demand (Claude Code + Claude in Chrome), e.g. monthly per client", what: "Researches a client's competitors: social approach, influencer collabs, awareness, and Meta/Google ad setup, from public sources only. Read-only; writes one markdown report. Ad spend is an estimate, never a fact." },
+  postreview: { title: "7. Post review: before & after", when: "Every 2 hours, 9:00–21:00 (Claude Code or Cowork with Claude in Chrome, logged in to Meta Business Suite and able to open the Drive/Canva links). Mondays 9:00 it also posts the weekly digest", what: "Picks up Notion tasks with Internal QC = Pending and a Task Link, reviews the creative and caption against the brand's rules, and the server writes the verdict into the task (Internal QC + Internal Remarks) and into #social-media-review (a thread per post). Then tracks each published post's Business Suite insights at 24h, 72h and 7 days against the account's own average, in the same Slack thread (nothing analytical goes to Notion), plus a Monday digest in Slack. Read-only in Business Suite; sends nothing to clients or creators." },
   guidelines: { title: "3. Guidelines emails", when: "Every hour, 9:00–21:00", what: "Emails the saved guidelines and terms to every creator a client approved (the answers are uploaded by a human on the Campaigns page). No Instagram or Chrome needed." },
 };
 
@@ -365,4 +367,108 @@ Step 9: Final message (short)
 - Don't paste the report text again.`;
 }
 
-export const PROMPTS: Record<Kind, (url: string, key: string) => string> = { briefs: briefsPrompt, outreach: outreachPrompt, guidelines: guidelinesPrompt, mail: mailPrompt, reports: reportsPrompt };
+// Competitor research. Read-only, public sources only, no run lock, no Instagram DMs. Output is one markdown file.
+export function competitorsPrompt(url: string, key: string) {
+  const app = url || "<APP_URL>", k = key || "<API_KEY>";
+  return `You are researching competitors for HavStrategy. Do one pass, then stop. The report is INTERNAL (for our strategy team), not client-facing.
+
+Run:
+Brand: <our client's brand name>
+Product: <what it sells, price range, hero product>
+Market / audience: <country or city, target customer>
+Competitors: <names or IG handles, or "find 3-5 yourself">
+Focus: <optional: social | influencers | ads | all (default all)>
+Client KT: <paste the client knowledge transfer: contracted services, deliverables, budget cap, focus products, not-included list, tone and claim rules, named competitors>
+
+App: ${app}  (optional) API key: ${k}
+If the brand is a saved client, GET ${app}/api/clients (Authorization: Bearer <API key>) and read its niches, notes and offer to fill gaps in the Run block. Never call a POST/PATCH endpoint.
+
+Rules
+0. If a Client KT is given, it overrides the defaults: research and recommend only what the contracted services cover (for example creators and Reddit), treat anything listed as not included (such as ads) as benchmark context only, keep every plan inside the budget cap, label any fee as an assumption (never a quote), start from the client-named competitors, follow its claim and tone rules, and end with a list of places where public findings differ from the KT. For Reddit scope, read each candidate subreddit's rules, say honestly if Reddit blocks access, and check whether competitors or the client have a presence there.
+1. Public sources only: no logging into accounts that aren't ours, no passkeys/2FA, no DMs, no following/liking/commenting. Open new Chrome tabs and close them after. Read pages as text first.
+2. Never invent a number, date, spend or reason. Label every claim: SEEN (read directly on a public page, cite the URL), REPORTED (from trade press or an agency case study, cite it; these are the source's own claims, often undated, so never upgrade them to SEEN) or INFERRED (your reasoning, say from what). Unreadable = "–".
+3. AD SPEND IS NOT PUBLIC. Meta Ad Library shows no spend for commercial ads and Google Ads Transparency Center shows none at all. Never present a spend figure as fact. Give only a rough INFERRED range with the reasoning (number of active ads, how long they have run, formats, number of creative variants, how often new ones appear), or say "cannot be determined".
+4. If a site blocks you or shows a login wall, skip it, list it under "Not collected". Never work around it.
+5. If there is no niche/product to work from, ask at most 3 short questions, otherwise default and go.
+
+Step 1: Pick competitors (only if not given)
+Search the web and Instagram for 3-5 brands selling a similar product to the same audience in the same market. Include direct competitors and one aspirational. One line per pick: why they compete. Confirm none is our own client.
+
+Step 2: Social approach (per competitor)
+Verify each Instagram handle before reading: confirm the display name, a follower count that fits the brand and the brand's website in the bio. Squatted look-alike handles (0-5 followers, wrong bio) are common; if the first guess is wrong, try variants (.in, _in, .official, brand + country), then web search "<brand> official Instagram" and look for the link in the brand's marketplace pages, website footer or Linktree, before listing it under Not collected. Never conclude "no official account" from one or two guessed handles: that is how a client's real account was missed once. The same rule applies to our client's own brand. Then open their Instagram profile and, if present, TikTok / YouTube / Facebook page. Read the last ~20 posts.
+- Posting: platforms, frequency per week, days/times if visible, mix (reel / carousel / static / story highlights), average views or likes on recent reels vs static (SEEN numbers only).
+- Content pillars: the 3-5 repeating themes (education, UGC, offers, founder, behind the scenes, memes...), with 1-2 example post URLs each.
+- Voice and hooks: tone, typical first line or first 3 seconds, CTA used, link-in-bio destination.
+- Profile: bio, followers, highlights, pinned posts.
+- Best and worst recent posts and a short guess (INFERRED) at why.
+
+Step 3: Influencer and creator collabs (the section the report is judged on: go deep, one row per finding)
+Sources, in this order, for every competitor AND for our client's brand:
+a. Instagram tagged tab: instagram.com/<handle>/tagged/ (scroll 2-3 screens, screenshot). Note what creators post (unboxing, review, routine, shelf, doctor explainer), caption language, and rough creator size from the visuals (label INFERRED). Instagram does not expose creator handles as text here: read them from screenshots only if legible, never guess. Check whether a tagged post also features a rival brand (then the tag may be organic, not paid).
+b. The brand's own feed and highlights: named collab highlights, celebrity or "celebs spotted" and PR highlights, doctor or expert reels, in-house experts, giveaways.
+c. Meta Ad Library: third-party ads that name the brand (creator ads, doctor ads, "Comment for link" reels): record Library ID, start date, who runs it.
+d. Web search (trade press and agency case studies): "<brand> influencer campaign", "<brand> brand ambassador", "<brand> barter OR gifting campaign", "<brand> case study creators". Open the primary pages (agency case studies, MediaNews4U, MediaInfoline, IFAB, BW, Exchange4Media). Record campaign name, month, creator names, creator count, deal type and claimed results, and mark REPORTED. If a page's date is inconsistent, say "undated". Skip generic listicles with no brand-specific facts.
+e. Parent and sibling brands (same company): do they use celebrities or creators in a way that signals the group's playbook? One row, REPORTED.
+For each finding give one row: brand | creator or cohort | tier (Nano <10k, Micro 10k-100k, Mid 100k-500k, Macro 500k+, Celebrity, Expert, Brand-owned) | format and content | deal type (gifted/barter, paid, affiliate/code, ambassador, own content, or Not stated) | when | proof tag | source.
+Then summarize the collab MODELS you see (e.g. celebrity film, barter seeding at scale, expert and in-house science voice, doctor-creator boosts, UGC).
+Our client's brand: run a-d for it too and state plainly if nothing exists. Note what its marketplace pages show (review counts, expert-written tags) as the proof level.
+Awareness plays beyond creators: PR, launches, giveaways, events, collabs with other brands, community or referral programs, marketplace presence, SEO/blog/YouTube. SEEN or REPORTED with source.
+Compliance: where doctors or dermatologists are used, mention the Indian debate on doctors endorsing commercial products (REPORTED) and recommend legal review of any doctor brief.
+Opportunity: creator types they use that we could pitch to our client, and gaps they leave open.
+
+Step 4: Meta ads and Google ads (two separate sections, for EVERY brand including our client; find both or say exactly what was searched)
+A. Find each brand's identities first: its legal advertiser names and every domain it could advertise to. Check the brand's site footer, marketplace and distributor pages, "Sold by" lines and Instagram link page. Example: a foreign brand's India ads may run under the Indian distributor or parent company (for example the distributor's domain and legal name), not under the brand's own site. Search by every identity, not one.
+B. Meta Ad Library: https://www.facebook.com/ads/library (country = target market, All ads).
+ 1. Search the brand keyword alone (for example "<brand>"), then the keyword with the country or "india", then each product line. A narrower phrase can hide most results: one run found 7 results for "<brand> india" and about 220 for "<brand>".
+ 2. Look for creator partnership ads: ads titled "<creator> with <BRAND>". Read the whole first screen (page text with a high max_chars, then scroll for more). Per ad record creator, content, product, start date, Library ID, CTA and landing site. Note launch bursts (many ads sharing one start date) and seasonal themes.
+ 3. Look for retailer and marketplace ads that carry the brand's products (for example a beauty retailer or the stockist).
+ 4. Keyword search is NOT advertiser-exact. Say "none found under keywords X, Y, Z" rather than "no ads", and say how many results the first screen showed out of the total.
+ 5. Read formats (video / image / carousel), count near-duplicate variants (creative testing), hooks, offers, CTAs, landing pages, platforms and countries.
+C. Google Ads Transparency Center: https://adstransparency.google.com/?region=<code>&domain=<site>. Search EVERY domain from step A (the brand's own site, the distributor's or parent's site, the marketplace) and record the ad count, the verified advertiser's legal name and formats for each. Page text often does not render: take a screenshot to read counts and ad text. A 0 on one domain is not a 0 for the brand: say which domains were checked.
+D. Landing pages: open 2-3 ad landing pages. Note offer, price anchoring, bundle, discount code, social proof, urgency, checkout friction, and any visible tracking.
+E. Set-up and strategy (INFERRED, label as such), separately for Meta and for Google: likely objective, funnel split, testing method, retargeting signs, creator content used as ads, seasonality, and a rough spend range per rule 3.
+
+Step 5: Write the report
+One markdown file, saved in the working folder as <YYYY-MM-DD>-competitors-<brand>.md. Sections:
+1. Summary: 5 bullets: what they do best, where they are weak, the biggest opportunity for our client.
+2. Comparison table: one row per brand INCLUDING our client (followers, main format, creators, active Meta ads, Google ad presence, main offer).
+3. Per competitor: Social, Influencers and awareness, Ads (each claim tagged SEEN or INFERRED, URLs for SEEN).
+4. What to copy, what to avoid, and what to test (max 5 concrete actions for our client, each tied to evidence above).
+5. Creator collaborations: the Step 3 table (all rows, proof-tagged), then the models summary, including creator partnership ads found in Step 4.
+5a. Meta ads: its own section, a summary by brand (own ads, creator partnership ads, retailer ads) plus the ad list with Library IDs.
+5b. Google ads: its own section, a table by brand (verified advertiser, domains searched, ad count, what the ads are).
+6. Not collected: anything blocked, missing or unreadable, and why.
+Cap at ~3 pages per competitor. Cut anything with no action attached.
+If the person asks for a page instead of a file, publish it as a Claude artifact (Data type): datasets for headline numbers, comparison, creator collabs (brand filter, SEEN/REPORTED tags), ads and plays, plus a caveats section.
+
+Final message (short): the file name, the competitors chosen, the top 3 opportunities, and what was not collected. Do not paste the whole report.`;
+}
+
+export function postreviewPrompt(url: string, key: string) {
+  return `You are the post-review worker for HavStrategy. Do one pass, then stop. You only READ Meta Business Suite: never publish, edit, reschedule, delete, reply or message anyone. Everything you find is INTERNAL (the server writes the verdict to the Notion task and posts to the internal Slack channel #social-media-review, a thread per post). Nothing goes to clients.
+
+App: ${url}
+API key: ${key || "<API_KEY: set it in the app's environment>"}
+Call every /api endpoint with the headers  Authorization: Bearer <API key>  and  Content-Type: application/json.
+If you have no HTTP tool: open ONE Chrome tab at the app URL and run fetch() from that tab with relative paths. Use a separate tab for Business Suite.
+No run lock: do NOT call /api/run/start. If Business Suite shows a login wall, a checkpoint or a "try again later" message, stop and say so in your final message; never work around it.
+Read pages as text first; only take a screenshot when text can't tell you what you need. Never invent a number, caption or date: leave out what you can't read. Don't trigger alert/confirm dialogs. If a tool keeps failing after 2-3 tries, stop and say why.
+
+PART A: before it goes live (tasks from Notion)
+1. GET /api/clients. Each client has name, notes (standing brand rules, rejected ideas, tone) and offer. Read them first: they are the brand rules.
+2. GET /api/post-reviews/queue: tasks whose Internal QC is Pending and that have a Task Link. Each item: notionPageId, notionUrl, person, brand, taskName, link (the creative), brief (the caption / task brief written in the task). Empty list: go to Part B.
+3. For each item, open "link" in Chrome (a Google Drive file: use drive.google.com/uc?export=download&id=<ID> or its preview; Canva: the view link) and look at the actual creative. The caption is the "brief" text; if the brief has no caption, review the creative alone and say in issues that the caption is missing. If you cannot open the link (no access, deleted), the issue is "Task Link can't be opened (check sharing)" and nothing else.
+4. Check it and write the issues as short, specific lines a social media manager can act on in one minute. Check: the hook in the first ~125 characters (does it make a reader stop?); one clear call to action; typos and spelling in the caption AND on the creative; hashtags (3-5 well chosen is better than a wall of tags) and @tags that look wrong; claims that need proof or that the client's notes forbid; the brand name spelled the way the client's notes say; tone, imagery and anything the client's notes rule out; the format fits the caption (a carousel caption that never mentions swiping, a reel caption written like an ad); the creative is readable on a phone (text size, contrast, safe margins). Only report real problems. A clean post gets an empty list: never pad. Never change the task yourself.
+5. POST /api/post-reviews with
+   {"posts":[{"notionPageId":"<id>","notionUrl":"<url>","person":"<person>","brand":"<brand>","taskName":"<taskName>","platform":"instagram","format":"carousel","caption":"<the caption from the brief>","issues":["...","..."]}]}
+   Send every item you reviewed. The SERVER writes the verdict into the Notion task (Internal QC = Approved or Changes required, and the issues in Internal Remarks) and starts the thread in the internal Slack channel #social-media-review: you do not touch Notion or Slack. The reply per item shows "notion" and "slack": report anything other than "written" / "posted" / "skipped" in your final message. An item with "error" means fix it and resend once.
+
+PART B: after it went live
+6. Open Business Suite Content (published posts) for each brand. For each post published in the last 8 days, POST /api/post-reviews {"posts":[{"published":true,"brand":"<brand>","platform":"instagram","format":"reel","publishedAt":"<ISO with +05:30>","postUrl":"<instagram.com/p/... or /reel/... link>","caption":"<caption exactly as published>"}]}. Leave postUrl out only if you can't see it. No issues and no Notion ids here: the server ties the post to the reviewed task with the most similar caption (same brand), and a post nobody reviewed is simply tracked from here. Sending the same post again each run is harmless.
+7. GET /api/post-reviews/due: published posts that need a 24h, 72h or 7d snapshot. For each item open that post's insights in Business Suite and read: reach, impressions, likes, comments, saves, shares, profile visits (use the figures Business Suite shows for the post; leave a metric out if it isn't shown, never estimate). Then POST /api/post-reviews/<id>/snapshot {"window":"24h","metrics":{"reach":1234,"impressions":1500,"likes":80,"comments":4,"saves":22,"shares":6,"profileVisits":15}}. Reach is required. A reply with duplicate:true means it was already saved: move on. If a post's insights aren't available yet (Business Suite still processing), skip it: it stays due and the next run picks it up.
+8. On Mondays only, after everything above: POST /api/post-reviews/digest (no body). It posts the weekly best/weakest summary by itself.
+
+Final message (short): tasks reviewed with issues found per brand, snapshots saved, anything skipped and why, and any Notion or Slack problem. Do not paste captions or numbers back.`;
+}
+
+export const PROMPTS: Record<Kind, (url: string, key: string) => string> = { briefs: briefsPrompt, outreach: outreachPrompt, guidelines: guidelinesPrompt, mail: mailPrompt, reports: reportsPrompt, competitors: competitorsPrompt, postreview: postreviewPrompt };
