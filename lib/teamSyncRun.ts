@@ -2,12 +2,12 @@
 // TEAM_SYNC_CONFIG is only for overrides: Project Status rows -> projects, "<project>-x-havstrategy" -> channel, "<project> ... Log" -> log database,
 // "<Person> ... tasks" -> that person's task database.
 // ponytail: threads older than RESCAN_DAYS are not re-read for new replies; one Slack/Notion call at a time. Events API if near-real-time matters.
-import { createHash } from "node:crypto";
+import { createHash, createSign } from "node:crypto";
 import { db } from "./db.ts";
 import { notionApi } from "./notion.ts";
 import { aiOn, classifyItems, creativeFeedback } from "./aiTasks.ts";
 import {
-  actionItems, parseMomItem, roleFor, DEFAULT_ROLES, assignedKey, defaultPriority, channelFor, initialStatus, isAck, logDbFor, messageText, norm, parseActionLine, parseTodo, propValue, reactors, slackMomItems, statusKey, taskDbFor, taskTitle, titleProp, weekKey,
+  actionItems, parseMomItem, roleFor, DEFAULT_ROLES, assignedKey, keyOf, defaultPriority, channelFor, initialStatus, isAck, logDbFor, messageText, norm, parseActionLine, parseTodo, propValue, reactors, slackMomItems, statusKey, taskDbFor, taskTitle, titleProp, weekKey,
   type Config, type Project, type Schema, type SimpleBlock,
 } from "./teamSync.ts";
 
@@ -324,7 +324,7 @@ export async function baselineMoms(cfg: Config, out: Report) {
   await d.settings.updateOne({ _id: "teamSyncMoms" }, { $set: { seen, updatedAt: new Date() } }, { upsert: true });
 }
 
-const teamNames = async (cfg: Config) => [...new Set([...(cfg.team ?? []).map((m) => m.name.split(/\s+/)[0]), ...(await allDbs()).filter((x) => /tasks?\b/i.test(x.title)).map((x) => x.title.split(/\s+/)[0])])].filter((n) => n.length > 2 && !/^hav$/i.test(n));
+const teamNames = async (cfg: Config) => [...new Set([...(cfg.team ?? []).map((m) => m.name.split(/\s+/)[0]), ...(await allDbs()).filter((x) => /tasks?\b/i.test(x.title)).map((x) => x.title.split(/\s+/)[0])])].filter((n) => n.length > 2 && !/^(hav|january|february|march|april|may|june|july|august|september|october|november|december)$/i.test(n)); // a "December 2026 — All Tasks" database is not a person
 
 /** Action-item lines of one meeting (a Notion page or a Slack message, `id`) -> tasks: AI reads them in one call (keyword rules if it is off or fails),
  *  then named assignee > role pool (rotating) > brand owner > unassigned. Handled lines go into `seen`. Returns false if anything failed or time ran out. */
@@ -477,6 +477,110 @@ export async function syncFeedbackTasks(cfg: Config, out: Report, opts: { dry?: 
     await d.settings.updateOne({ _id: "teamSyncMoms" }, { $set: { seen, updatedAt: new Date() } }, { upsert: true });
     if (clean && !opts.days) await setCursor(key, started);
   }
+}
+
+// ---- 4. Creative library: one row per image/video in the Drive folders of the graphic team's tasks (twice a day; never deletes) ----
+// Task Link = a Drive folder (or a single file) -> every image/video in it is a row of "Creative Library" with a Notion-hosted thumbnail and a permanent CR- id.
+// Task-derived columns (Task, Task status, Client Review, Brand, Designer) follow the task; Approval / Published (and later the Meta stats) are filled by people / other jobs and left alone.
+const driveId = (url: string) => url.match(/\/folders\/([-\w]{20,})/)?.[1] ?? url.match(/\/file\/d\/([-\w]{20,})/)?.[1] ?? url.match(/[?&]id=([-\w]{20,})/)?.[1];
+type DriveFile = { id: string; name: string; mimeType: string; thumbnailLink?: string; webViewLink?: string };
+const sizeless = (u: string) => u.replace(/=s\d+(-\w+)?$/, "=s800");
+
+/** Service-account bearer for read-only Drive (GOOGLE_SA_JSON, the same key the Sheets features use). */
+async function driveAuth() {
+  const raw = process.env.GOOGLE_SA_JSON; if (!raw) throw new Error("GOOGLE_SA_JSON is not set");
+  const sa = JSON.parse(raw) as { client_email: string; private_key: string }, b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url"), now = Math.floor(Date.now() / 1000);
+  const head = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({ iss: sa.client_email, scope: "https://www.googleapis.com/auth/drive.readonly", aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 })}`;
+  const j = await (await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${head}.${createSign("RSA-SHA256").update(head).sign(sa.private_key, "base64url")}` }) })).json();
+  if (!j.access_token) throw new Error(`Google auth failed: ${j.error_description ?? j.error}`);
+  return `Bearer ${j.access_token}`;
+}
+
+/** Thumbnail of a Drive file -> a Notion file upload id (hosted by Notion, so the gallery never breaks). Undefined if Drive has no thumbnail. */
+async function thumbnailUpload(auth: string, f: DriveFile): Promise<string | undefined> {
+  if (!f.thumbnailLink) return undefined;
+  const img = await fetch(sizeless(f.thumbnailLink), { headers: { Authorization: auth }, signal: AbortSignal.timeout(20000) });
+  if (!img.ok) return undefined;
+  const type = img.headers.get("content-type")?.split(";")[0] || "image/jpeg", key = process.env.NOTION_TEAM_KEY || process.env.NOTION_API_KEY, H = { Authorization: `Bearer ${key}`, "Notion-Version": "2022-06-28" };
+  const up = (await (await fetch("https://api.notion.com/v1/file_uploads", { method: "POST", headers: { ...H, "Content-Type": "application/json" }, body: JSON.stringify({ filename: `${f.id}.${type.split("/")[1] || "jpg"}`, content_type: type }) })).json()) as { id?: string };
+  if (!up.id) return undefined;
+  const form = new FormData(); form.append("file", new Blob([await img.arrayBuffer()], { type }), `${f.id}.jpg`);
+  const sent = await fetch(`https://api.notion.com/v1/file_uploads/${up.id}/send`, { method: "POST", headers: H, body: form });
+  return sent.ok ? up.id : undefined;
+}
+
+export async function syncCreativeLibrary(cfg: Config, out: Report, deadline = Date.now() + 50_000) {
+  const dbs = await allDbs(), lib = dbs.find((x) => /^creative library/i.test(x.title));
+  if (!lib) { out.skipped.push('Creative library: no "Creative Library" database visible to the Notion integration'); return; }
+  const bearer = await driveAuth();
+  const ps = dbs.find((d) => /^project status/i.test(d.title)), brands = new Map<string, string>();
+  if (ps) for (const r of ((await notionApi(`/databases/${ps.id}/query`, "POST", { page_size: 100 })) as { results: { id: string; properties: Record<string, { type: string; title?: { plain_text: string }[] }> }[] }).results)
+    brands.set(r.id, (Object.values(r.properties).find((x) => x.type === "title")?.title ?? []).map((t) => t.plain_text).join("").trim());
+  type P = { id: string; url: string; created_time: string; properties: Record<string, any> };
+  const query = async (db: string, filter?: unknown) => { const all: P[] = []; for (let c = ""; ; ) { const j = (await notionApi(`/databases/${db}/query`, "POST", { page_size: 100, ...(filter ? { filter } : {}), ...(c && { start_cursor: c }) })) as { results: P[]; has_more: boolean; next_cursor: string }; all.push(...j.results); if (!j.has_more) return all; c = j.next_cursor; } };
+  const mine = new Map((await query(lib.id)).map((p) => [plain(p.properties["Drive file ID"]?.rich_text), p]));
+  const txt = (v: any) => plain(v?.title ?? v?.rich_text ?? []), sel = (v: any) => v?.select?.name ?? v?.status?.name ?? "";
+  const opt = (v: string) => ({ select: v ? { name: v.replace(/,/g, ";").trim().slice(0, 95) } : null });
+  const rich = (v: string) => ({ rich_text: v ? [{ text: { content: v.slice(0, 1900) } }] : [] });
+  const folders = new Map<string, DriveFile[]>();
+  const filesOf = async (link: string): Promise<DriveFile[]> => {
+    const id = driveId(link); if (!id) return [];
+    if (folders.has(id)) return folders.get(id)!;
+    const fields = "id,name,mimeType,thumbnailLink,webViewLink";
+    let files: DriveFile[] = [];
+    if (/\/folders\//.test(link)) { // paginated: a folder can hold more than a page of files
+      for (let c = ""; ; ) {
+        const q = new URLSearchParams({ q: `'${id}' in parents and trashed=false and (mimeType contains 'image/' or mimeType contains 'video/')`, fields: `nextPageToken,files(${fields})`, pageSize: "200", supportsAllDrives: "true", includeItemsFromAllDrives: "true", ...(c && { pageToken: c }) });
+        const j = (await (await fetch(`https://www.googleapis.com/drive/v3/files?${q}`, { headers: { Authorization: bearer } })).json()) as { files?: DriveFile[]; nextPageToken?: string; error?: { message: string } };
+        if (j.error) throw new Error(`Drive: ${j.error.message}`);
+        files.push(...(j.files ?? [])); if (!j.nextPageToken) break; c = j.nextPageToken;
+      }
+    } else {
+      const f = (await (await fetch(`https://www.googleapis.com/drive/v3/files/${id}?fields=${fields}&supportsAllDrives=true`, { headers: { Authorization: bearer } })).json()) as DriveFile & { error?: unknown };
+      if (!f.error && /^(image|video)\//.test(f.mimeType)) files = [f];
+    }
+    folders.set(id, files); return files;
+  };
+  let added = 0, updated = 0, thumbs = 0, other = 0;
+  const done = new Set<string>(); // a folder shared by two tasks: the newest task owns the file
+  for (const person of (cfg.roles ?? DEFAULT_ROLES).graphic ?? []) {
+    const taskDb = await dbOfPerson(cfg, person);
+    if (!taskDb) { out.unassigned.push(`Creative library: no task database found for ${person}`); continue; }
+    const s = await schemaOf(taskDb), sk = statusKey(s), tl = keyOf(s, "Task Link"); if (!tl) continue;
+    const rows = (await query(taskDb, { property: tl, url: { is_not_empty: true } })).sort((a, b) => b.created_time.localeCompare(a.created_time));
+    const links = [...new Set(rows.map((r) => r.properties[tl].url as string).filter((l) => driveId(l)))]; // list the folders 8 at a time: sequentially it took ~45s of the 60s
+    for (let i = 0; i < links.length; i += 8) await Promise.all(links.slice(i, i + 8).map((l) => filesOf(l).catch(() => [])));
+    for (const r of rows) {
+      const P = r.properties, link = P[tl].url as string;
+      if (!driveId(link)) { other++; continue; }
+      const rel = (P["Project"]?.relation ?? [])[0]?.id as string | undefined, task = txt(P[titleProp(s)]).slice(0, 200), status = sk ? sel(P[sk]) : "", review = txt(P["Client Review"]).slice(0, 1900), brand = rel ? brands.get(rel) ?? "" : "";
+      let files: DriveFile[];
+      try { files = await filesOf(link); } catch (e) { out.errors.push(`Creative library ${task}: ${(e as Error).message}`); continue; }
+      for (const f of files) {
+        if (done.has(f.id)) continue; done.add(f.id);
+        if (Date.now() > deadline) { out.skipped.push("Creative library: out of time, next run continues"); return; }
+        const have = mine.get(f.id), type = f.mimeType.startsWith("video/") ? "Video" : "Image";
+        const taskProps = { Task: rich(task), "Task status": opt(status), "Client Review": rich(review), Brand: opt(brand), Designer: opt(person), "Task Link": { url: link }, "Original task": { url: r.url } };
+        if (!have) {
+          const up = Date.now() < deadline - 8000 ? await thumbnailUpload(bearer, f).catch(() => undefined) : undefined;
+          await createPage(lib.id, { Name: { title: [{ text: { content: f.name.slice(0, 200) } }] }, Type: opt(type), "Drive file": { url: f.webViewLink ?? `https://drive.google.com/file/d/${f.id}/view` }, "Drive file ID": rich(f.id), Added: { date: { start: new Date().toISOString() } }, Approval: opt("Pending"), Published: opt("Not live"), ...taskProps, ...(up ? { Image: { files: [{ name: f.name.slice(0, 100), type: "file_upload", file_upload: { id: up } }] } } : {}) });
+          added++; if (up) thumbs++; continue;
+        }
+        const H = have.properties, changed: Record<string, unknown> = {};
+        if (txt(H.Task) !== task) changed.Task = taskProps.Task;
+        if (txt(H["Client Review"]) !== review) changed["Client Review"] = taskProps["Client Review"];
+        if (sel(H["Task status"]).trim() !== status) changed["Task status"] = taskProps["Task status"];
+        if (sel(H.Brand).trim() !== brand) changed.Brand = taskProps.Brand;
+        if (sel(H.Designer) !== person) changed.Designer = taskProps.Designer;
+        if (!(H.Image?.files ?? []).length && Date.now() < deadline - 8000) { // a thumbnail that failed last time
+          const up = await thumbnailUpload(bearer, f).catch(() => undefined);
+          if (up) { changed.Image = { files: [{ name: f.name.slice(0, 100), type: "file_upload", file_upload: { id: up } }] }; thumbs++; }
+        }
+        if (Object.keys(changed).length) { await notionApi(`/pages/${have.id}`, "PATCH", { properties: changed }); updated++; }
+      }
+    }
+  }
+  out.skipped.push(`Creative library: ${added} added (${thumbs} thumbnails), ${updated} updated${other ? `, ${other} tasks skipped (link is not a Drive file/folder)` : ""}`);
 }
 
 export type Report = { logged: number; tasks: number; feedback: number; checklists: number; unassigned: string[]; skipped: string[]; errors: string[] };
