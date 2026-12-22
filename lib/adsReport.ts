@@ -161,14 +161,18 @@ export function rejectReasons(a: RejectedAd): string[] {
   return [...new Set(out)];
 }
 
+/** Slack user ids paged on every rejected ad: Mayank, Shreya, Harshita. */
+export const ALERT_MENTIONS = ["U0C5ZUPP7GU", "U0C3HHDK8RH", "U0C6JBK8PL5"];
+
 export function rejectedMessage(account: string, a: RejectedAd) {
   const acct = account.replace(/^act_/, ""), why = rejectReasons(a);
-  const text = `:rotating_light: Meta rejected an ad: ${a.name ?? a.id} (${account})`;
+  const tag = ALERT_MENTIONS.map((u) => `<@${u}>`).join(" "), text = `:rotating_light: ${tag} Meta rejected an ad: ${a.name ?? a.id} (${account})`;
   const url = `https://adsmanager.facebook.com/adsmanager/manage/ads?act=${acct}&selected_ad_ids=${a.id}`;
   return {
     text,
     blocks: [
       { type: "header", text: { type: "plain_text", text: "Ad rejected by Meta" } },
+      { type: "section", text: { type: "mrkdwn", text: tag } },
       { type: "section", fields: [
         { type: "mrkdwn", text: `*Ad*\n${a.name ?? "(unnamed)"}` }, { type: "mrkdwn", text: `*Ad ID*\n${a.id}` },
         { type: "mrkdwn", text: `*Account*\n${account}` }, { type: "mrkdwn", text: `*Campaign*\n${a.campaign?.name ?? "-"}` },

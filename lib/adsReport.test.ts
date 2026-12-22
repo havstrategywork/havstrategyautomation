@@ -42,6 +42,6 @@ for (const want of ["monthly report · Sales campaigns", "Sun 1 Nov – Mon 30 N
 assert.ok(JSON.stringify(summaryMessage([toBrand({ name: "Idle", currency: "INR" }, undefined, "2026-12-13")])).includes("no Sales-campaign delivery"));
 
 const rj = JSON.stringify(rejectedMessage("act_123", { id: "999", name: "Ad 3", campaign: { name: "RM" }, ad_review_feedback: { global: { "Prohibited Commercial Practices": "falsely uses a public figure" } } }));
-for (const want of ["Ad rejected by Meta", "Ad 3", "999", "Prohibited Commercial Practices: falsely uses a public figure", "act=123&selected_ad_ids=999"]) assert.ok(rj.includes(want), `rejected missing: ${want}`);
+for (const want of ["Ad rejected by Meta", "<@U0C5ZUPP7GU> <@U0C3HHDK8RH> <@U0C6JBK8PL5>", "Ad 3", "999", "Prohibited Commercial Practices: falsely uses a public figure", "act=123&selected_ad_ids=999"]) assert.ok(rj.includes(want), `rejected missing: ${want}`);
 
 console.log("adsReport ok");
