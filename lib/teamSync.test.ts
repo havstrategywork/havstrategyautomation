@@ -113,4 +113,11 @@ assert.equal(parseMomItem("Discussed pricing for Q1", ["Akshit"]), null);
 assert.equal(parseMomItem("Client liked the reel", ["Akshit"]), null);
 assert.equal(parseMomItem("Can we reuse the old banner?", ["Akshit"]), null);
 assert.ok(parseMomItem("Akshit to share the sheet", ["Akshit"]));
+// a transcript after a bulleted action list is never read as tasks; bare paragraphs still count when the section has no bullets
+assert.deepEqual(actionItems([
+  { type: "heading_2", text: "Action items" }, { type: "bulleted_list_item", text: "Share creatives" },
+  { type: "paragraph", text: "Yeah understood, so I think we have a few limitations" }, { type: "paragraph", text: "This is again from the website, yeah." },
+]), ["Share creatives"]);
+assert.deepEqual(actionItems([{ type: "heading_2", text: "Action items" }, { type: "paragraph", text: "Send the plan" }, { type: "heading_2", text: "Transcript" }, { type: "paragraph", text: "blah" }]), ["Send the plan"]);
+assert.deepEqual(actionItems([{ type: "heading_2", text: "Action items" }, { type: "bulleted_list_item", text: "Do X" }, { type: "paragraph", text: "Transcript" }, { type: "bulleted_list_item", text: "um okay" }]), ["Do X"]);
 console.log("teamSync ok");

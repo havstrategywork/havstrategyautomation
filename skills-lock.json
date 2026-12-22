@@ -7,6 +7,13 @@
       "source": "coreyhaines31/marketingskills",
       "sourceType": "github"
     },
+    "ads-meta": {
+      "commit": "c2b4bd3f2194a4d8de8b9f015d9806b0cb71f9e8",
+      "computedHash": "19665de23f76eef1c38e95ae4657947bf17183dd46096483273ae247bfa895b4",
+      "skillPath": "plugins/paid-ads/skills/ads-meta/SKILL.md",
+      "source": "AgriciDaniel/claude-ads",
+      "sourceType": "github"
+    },
     "meta-ads-creative": {
       "commit": "b913db7c795cb07fb98f1851968bdecd56d1290c",
       "computedHash": "5ffb546f43a68f00990e32f1a98ca4dacea3a2dbabe9fbb3ea66efe922c3ced8",

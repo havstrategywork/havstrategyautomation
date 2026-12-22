@@ -92,14 +92,19 @@ export type SimpleBlock = { type: string; text: string; checked?: boolean };
 /** The lines under every "Action items" / "Next steps" / "Follow-ups" heading, each up to the next heading, plus loose to-dos anywhere
  *  (Notion AI notes and hand-written MoMs both end up in one of those). Ticked to-dos are skipped (already done). */
 export function actionItems(blocks: SimpleBlock[]): string[] {
-  const out: string[] = [];
-  let on = false;
+  const LIST = /^(bulleted_list_item|numbered_list_item)$/, out: string[] = [], para: string[] = [];
+  let on = false, sectionLists = 0;
+  const flush = () => { if (on && !sectionLists) out.push(...para.slice(0, 10)); para.length = 0; sectionLists = 0; };
   for (const b of blocks) {
-    if (/^heading_/.test(b.type)) { on = /action\s*items?|next\s*steps?|follow[- ]?ups?/i.test(b.text); continue; }
+    if (/^heading_/.test(b.type)) { flush(); on = /action\s*items?|next\s*steps?|follow[- ]?ups?/i.test(b.text); continue; }
+    if (/^transcript\b/i.test(b.text.trim())) { flush(); on = false; continue; } // a meeting transcript is never a list of tasks
     if (!b.text.trim() || b.checked) continue;
-    if (b.type === "to_do" || (on && /^(bulleted_list_item|numbered_list_item|paragraph)$/.test(b.type))) out.push(b.text.trim());
+    if (b.type === "to_do") out.push(b.text.trim());
+    else if (on && LIST.test(b.type)) { out.push(b.text.trim()); sectionLists++; }
+    else if (on && b.type === "paragraph") para.push(b.text.trim()); // plain lines count only when the section has no bullets (hand-written MoMs); a transcript after a bulleted list is ignored
   }
-  return [...new Set(out)];
+  flush();
+  return [...new Set(out)].filter((l) => l.length <= 400);
 }
 
 /** A MoM posted as a Slack message (by the team): its action items, found the same way as on a Notion page. Slack bullets/bold are stripped. */
