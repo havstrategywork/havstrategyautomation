@@ -1,6 +1,6 @@
 // Fixture = the numbers in the daily-report screenshot. Run: node --experimental-strip-types lib/adsReport.test.ts
 import assert from "node:assert/strict";
-import { slackMessage, summaryMessage, toBrand, toReport, type Insight } from "./adsReport.ts";
+import { rejectedMessage, slackMessage, summaryMessage, toBrand, toReport, type Insight } from "./adsReport.ts";
 
 const ad = (ad_name: string, spend: string, impressions: string, link: string, clicks: string, lpv: number, atc: number, chk = atc): Insight => ({
   ad_name, spend, impressions, inline_link_clicks: link, clicks,
@@ -40,5 +40,8 @@ for (const want of ["weekly report · Sales campaigns", "Mon 7 Dec – Sun 13 De
 const mo = JSON.stringify(summaryMessage([toBrand({ name: "Live", currency: "INR" }, { ...live, date_start: "2026-11-01", date_stop: "2026-11-30" }, "2026-11-30")], "monthly"));
 for (const want of ["monthly report · Sales campaigns", "Sun 1 Nov – Mon 30 Nov 2026"]) assert.ok(mo.includes(want), `monthly missing: ${want}`);
 assert.ok(JSON.stringify(summaryMessage([toBrand({ name: "Idle", currency: "INR" }, undefined, "2026-12-13")])).includes("no Sales-campaign delivery"));
+
+const rj = JSON.stringify(rejectedMessage("act_123", { id: "999", name: "Ad 3", campaign: { name: "RM" }, ad_review_feedback: { global: { "Prohibited Commercial Practices": "falsely uses a public figure" } } }));
+for (const want of ["Ad rejected by Meta", "Ad 3", "999", "Prohibited Commercial Practices: falsely uses a public figure", "act=123&selected_ad_ids=999"]) assert.ok(rj.includes(want), `rejected missing: ${want}`);
 
 console.log("adsReport ok");

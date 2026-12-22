@@ -147,3 +147,34 @@ export function summaryMessage(brands: Brand[], kind: "daily" | "weekly" | "mont
     blocks: [...head, { type: "section", text: { type: "mrkdwn", text: `\`\`\`${grid}\`\`\`` } }, ...idleNote],
   };
 }
+
+// ---- Rejected-ad alert (app/api/cron/ads-rejected): one Slack post per ad that Meta disapproves. ----
+export type RejectedAd = { id: string; name?: string; updated_time?: string; campaign?: { name?: string }; ad_review_feedback?: Record<string, Record<string, string> | string> };
+
+/** Meta's ad_review_feedback ({global: {"<policy>": "<why>"}, placement_specific: {...}}) -> readable reason lines. */
+export function rejectReasons(a: RejectedAd): string[] {
+  const out: string[] = [];
+  for (const v of Object.values(a.ad_review_feedback ?? {})) {
+    if (typeof v === "string") out.push(v);
+    else for (const [k, why] of Object.entries(v ?? {})) out.push(why && why !== k ? `${k}: ${why}` : k);
+  }
+  return [...new Set(out)];
+}
+
+export function rejectedMessage(account: string, a: RejectedAd) {
+  const acct = account.replace(/^act_/, ""), why = rejectReasons(a);
+  const text = `:rotating_light: Meta rejected an ad: ${a.name ?? a.id} (${account})`;
+  const url = `https://adsmanager.facebook.com/adsmanager/manage/ads?act=${acct}&selected_ad_ids=${a.id}`;
+  return {
+    text,
+    blocks: [
+      { type: "header", text: { type: "plain_text", text: "Ad rejected by Meta" } },
+      { type: "section", fields: [
+        { type: "mrkdwn", text: `*Ad*\n${a.name ?? "(unnamed)"}` }, { type: "mrkdwn", text: `*Ad ID*\n${a.id}` },
+        { type: "mrkdwn", text: `*Account*\n${account}` }, { type: "mrkdwn", text: `*Campaign*\n${a.campaign?.name ?? "-"}` },
+      ] },
+      { type: "section", text: { type: "mrkdwn", text: `*Why*\n${why.length ? why.join("\n") : "Meta gave no reason; open the ad in Ads Manager."}` } },
+      { type: "section", text: { type: "mrkdwn", text: `<${url}|Open in Ads Manager> to edit the ad or request a review.` } },
+    ],
+  };
+}
