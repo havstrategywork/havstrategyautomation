@@ -1,6 +1,6 @@
 // Fixture = the numbers in the daily-report screenshot. Run: node --experimental-strip-types lib/adsReport.test.ts
 import assert from "node:assert/strict";
-import { rejectedMessage, slackMessage, summaryMessage, toBrand, toReport, type Insight } from "./adsReport.ts";
+import { isRejected, rejectedMessage, slackMessage, summaryMessage, toBrand, toReport, type Insight, type RejectedAd } from "./adsReport.ts";
 
 const ad = (ad_name: string, spend: string, impressions: string, link: string, clicks: string, lpv: number, atc: number, chk = atc): Insight => ({
   ad_name, spend, impressions, inline_link_clicks: link, clicks,
@@ -32,7 +32,7 @@ assert.ok(JSON.stringify(slackMessage(toReport({ name: "X", currency: "INR" }, u
 const live: Insight = { spend: "1229.57", reach: "44546", frequency: "1.0371", date_start: "2026-12-13", date_stop: "2026-12-13", outbound_clicks_ctr: [{ action_type: "outbound_click", value: "0.5412" }], purchase_roas: [{ action_type: "omni_purchase", value: "2.345" }],
   actions: [{ action_type: "add_to_cart", value: "3" }, { action_type: "initiate_checkout", value: "2" }, { action_type: "purchase", value: "1" }] };
 const sm = JSON.stringify(summaryMessage([toBrand({ name: "Svam", currency: "INR" }, undefined, "2026-12-13"), toBrand({ name: "Auroki- New ad account", currency: "INR" }, live, "2026-12-13")]));
-for (const want of ["daily report · Sales campaigns", "Sun 13 Dec 2026 · 1 of 2 accounts delivering", "Purchases", "Outbound CTR", "ROAS", "2.35x", "Auroki- New ad account", "₹1,229.57", "44,546", "1.04", "0.54%", "No Sales-campaign delivery: Svam"]) assert.ok(sm.includes(want), `summary missing: ${want}`);
+for (const want of ["daily report · Sales campaigns", "Sun 13 Dec 2026 · 1 of 2 accounts delivering", "Purchases", "Outbound CTR", "Purch. (Shopify)", "ROAS", "2.35x", "Auroki- New ad account", "₹1,229.57", "44,546", "1.04", "0.54%", "No Sales-campaign delivery: Svam"]) assert.ok(sm.includes(want), `summary missing: ${want}`);
 
 // weekly: title + Monday-Sunday range (taken from a delivering brand even when it is not first)
 const wk = JSON.stringify(summaryMessage([toBrand({ name: "Idle", currency: "INR" }, undefined, "2026-12-13"), toBrand({ name: "Live", currency: "INR" }, { ...live, date_start: "2026-12-07", date_stop: "2026-12-13" }, "2026-12-13")], "weekly"));
@@ -43,5 +43,11 @@ assert.ok(JSON.stringify(summaryMessage([toBrand({ name: "Idle", currency: "INR"
 
 const rj = JSON.stringify(rejectedMessage("act_123", { id: "999", name: "Ad 3", campaign: { name: "RM" }, ad_review_feedback: { global: { "Prohibited Commercial Practices": "falsely uses a public figure" } } }));
 for (const want of ["Ad rejected by Meta", "<@U0C5ZUPP7GU> <@U0C3HHDK8RH> <@U0C6JBK8PL5>", "Ad 3", "999", "Prohibited Commercial Practices: falsely uses a public figure", "act=123&selected_ad_ids=999"]) assert.ok(rj.includes(want), `rejected missing: ${want}`);
+
+// the real Ad 3: WITH_ISSUES + issues_info, no ad_review_feedback; a processing error is not a rejection
+const real: RejectedAd = { id: "120252845123430323", name: "Ad 3", effective_status: "WITH_ISSUES", issues_info: [{ error_summary: "Cannot enable ad with ad review rejected", error_message: "Cannot enable ad with ad review rejected: Your ad has been rejected in its latest review and is currently disabled." }] };
+assert.ok(isRejected(real) && isRejected({ id: "1", effective_status: "DISAPPROVED" }));
+assert.ok(!isRejected({ id: "2", effective_status: "WITH_ISSUES", issues_info: [{ error_summary: "Ad processing error", error_message: "We are having trouble with processing your request." }] }));
+assert.ok(JSON.stringify(rejectedMessage("act_1", real)).includes("rejected in its latest review"));
 
 console.log("adsReport ok");

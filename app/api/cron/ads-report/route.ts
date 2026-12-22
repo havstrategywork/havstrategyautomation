@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireCronSecret } from "@/lib/access/api/cron-guard";
 import { graphGet } from "@/lib/access/integrations/meta/graph-client";
+import { shopifyOrders, shopifyStores } from "@/lib/shopifyOrders";
 import { notify } from "@/lib/notify";
 import { SALES_OBJECTIVES, summaryMessage, toBrand, type Brand, type Insight } from "@/lib/adsReport";
 
@@ -43,6 +44,12 @@ export async function GET(req: Request) {
     });
     if (!r.ok) { failed.push(`${a.name}: ${r.error}`); continue; }
     brands.push(toBrand(a, r.data?.data[0], fallback));
+  }
+
+  const stores = shopifyStores(); // Shopify's own order count next to Meta's purchases (Meta only counts what it attributes to its ads)
+  for (const b of brands) {
+    const s = Object.entries(stores).find(([k]) => b.name.toLowerCase().includes(k.toLowerCase()))?.[1];
+    if (s) b.shopify = await shopifyOrders(s, b.date, b.to).catch((e) => { failed.push(`${b.name} Shopify: ${(e as Error).message}`); return undefined; });
   }
 
   const msg = summaryMessage(brands, period);

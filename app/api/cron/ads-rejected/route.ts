@@ -3,10 +3,10 @@ import { requireCronSecret } from "@/lib/access/api/cron-guard";
 import { graphGet } from "@/lib/access/integrations/meta/graph-client";
 import { db } from "@/lib/db";
 import { notify } from "@/lib/notify";
-import { rejectedMessage, type RejectedAd } from "@/lib/adsReport";
+import { isRejected, rejectedMessage, type RejectedAd } from "@/lib/adsReport";
 
 // cron-job.org hits this every minute with `Authorization: Bearer $CRON_SECRET` (same as /api/cron/ads-report).
-// Lists DISAPPROVED ads in every account META_ADS_TOKEN can see (minus META_ADS_SKIP), posts each newly rejected one to SLACK_ADS_WEBHOOK_URL once.
+// Lists DISAPPROVED / WITH_ISSUES ads (a rejected ad can show as either; only those whose issue says the review rejected it alert) in every account META_ADS_TOKEN can see (minus META_ADS_SKIP), posts each newly rejected one to SLACK_ADS_WEBHOOK_URL once.
 // An ad that is edited and rejected again has a new updated_time, so it alerts again. `?dry=1` returns what it would post.
 // ponytail: polling, so an alert lands within the cron interval (1 min). Meta's ad_account webhook (with_issues_ad_objects) would be instant but needs app subscription + review.
 type Acct = { id: string; name: string };
@@ -28,12 +28,12 @@ export async function GET(req: Request) {
   const cutoff = Date.now() - WINDOW_H * 3600_000, failed: string[] = [], sent: string[] = [];
   for (const a of accounts) {
     const r = await graphGet<{ data: RejectedAd[] }>(`/${a.id}/ads`, {
-      fields: "name,updated_time,campaign{name},ad_review_feedback", effective_status: JSON.stringify(["DISAPPROVED"]), limit: "100", access_token: token,
+      fields: "name,effective_status,updated_time,campaign{name},ad_review_feedback,issues_info", effective_status: JSON.stringify(["DISAPPROVED", "WITH_ISSUES"]), limit: "100", access_token: token,
     });
     if (!r.ok) { failed.push(`${a.name}: ${r.error}`); continue; }
     for (const ad of r.data?.data ?? []) {
       const at = Date.parse(ad.updated_time ?? "");
-      if (seen[ad.id] === at || at < cutoff) continue;
+      if (!isRejected(ad) || seen[ad.id] === at || at < cutoff) continue;
       const msg = rejectedMessage(a.name.trim(), ad);
       if (!dry) {
         const res = await fetch(hook, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(msg), signal: AbortSignal.timeout(10_000) }).catch(() => null);

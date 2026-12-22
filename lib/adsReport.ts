@@ -98,7 +98,7 @@ export function slackMessage(r: Report) {
 }
 
 // ---- Compact view: one row per brand (ad account), seven numbers each. This is what the cron route posts. ----
-export type Brand = { name: string; currency: string; date: string; to: string; spend: number; reach: number; frequency: number; atc: number; checkouts: number; purchases: number; outCtr: number; roas: number };
+export type Brand = { name: string; currency: string; date: string; to: string; spend: number; reach: number; frequency: number; atc: number; checkouts: number; purchases: number; outCtr: number; roas: number; shopify?: number }; // shopify = orders the brand's Shopify store took in the period (undefined = no store linked)
 
 /** Meta campaign objectives that count as "Sales" (the newer OUTCOME_SALES plus the two legacy ones that old campaigns still carry). */
 export const SALES_OBJECTIVES = new Set(["OUTCOME_SALES", "CONVERSIONS", "PRODUCT_CATALOG_SALES"]);
@@ -134,9 +134,9 @@ export function summaryMessage(brands: Brand[], kind: "daily" | "weekly" | "mont
 
   const sym = (c: string) => new Intl.NumberFormat("en", { style: "currency", currency: c }).formatToParts(0).find((p) => p.type === "currency")?.value ?? c;
   const table = [
-    ["Brand", "Spend", "Reach", "Freq.", "ATC", "Checkouts", "Purchases", "ROAS", "Outbound CTR"],
+    ["Brand", "Spend", "Reach", "Freq.", "ATC", "Checkouts", "Purchases", "Purch. (Shopify)", "ROAS", "Outbound CTR"],
     ...live.map((b) => [
-      b.name.length > 28 ? `${b.name.slice(0, 27)}…` : b.name, sym(b.currency) + n2(b.spend), n0(b.reach), n2(b.frequency), n0(b.atc), n0(b.checkouts), n0(b.purchases),
+      b.name.length > 28 ? `${b.name.slice(0, 27)}…` : b.name, sym(b.currency) + n2(b.spend), n0(b.reach), n2(b.frequency), n0(b.atc), n0(b.checkouts), n0(b.purchases), b.shopify == null ? "-" : n0(b.shopify),
       b.roas ? `${n2(b.roas)}x` : "-", pct(b.outCtr),
     ]),
   ];
@@ -149,11 +149,15 @@ export function summaryMessage(brands: Brand[], kind: "daily" | "weekly" | "mont
 }
 
 // ---- Rejected-ad alert (app/api/cron/ads-rejected): one Slack post per ad that Meta disapproves. ----
-export type RejectedAd = { id: string; name?: string; updated_time?: string; campaign?: { name?: string }; ad_review_feedback?: Record<string, Record<string, string> | string> };
+export type RejectedAd = { id: string; name?: string; updated_time?: string; effective_status?: string; issues_info?: { error_summary?: string; error_message?: string }[]; campaign?: { name?: string }; ad_review_feedback?: Record<string, Record<string, string> | string> };
+
+const isRejectIssue = (i: { error_summary?: string; error_message?: string }) => /review rejected|disapprov|rejected in its latest review/i.test(`${i.error_summary} ${i.error_message}`);
+/** A rejected ad shows up as DISAPPROVED, or as WITH_ISSUES whose issue says the review rejected it (what Ad 3 did). Other WITH_ISSUES (processing errors, payment) are not rejections. */
+export const isRejected = (a: RejectedAd) => a.effective_status === "DISAPPROVED" || (a.issues_info ?? []).some(isRejectIssue);
 
 /** Meta's ad_review_feedback ({global: {"<policy>": "<why>"}, placement_specific: {...}}) -> readable reason lines. */
 export function rejectReasons(a: RejectedAd): string[] {
-  const out: string[] = [];
+  const out: string[] = (a.issues_info ?? []).filter(isRejectIssue).map((i) => i.error_message ?? i.error_summary ?? "");
   for (const v of Object.values(a.ad_review_feedback ?? {})) {
     if (typeof v === "string") out.push(v);
     else for (const [k, why] of Object.entries(v ?? {})) out.push(why && why !== k ? `${k}: ${why}` : k);
