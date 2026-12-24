@@ -76,3 +76,30 @@ export async function creativeFeedback(texts: string[]): Promise<boolean[] | nul
   const got = ((await r.json()).choices?.[0]?.message?.content ?? "").split("\n").map((l: string) => l.trim().match(/^(?:\d+[.:)]?\s*)?([YN])\b/i)?.[1]).filter(Boolean) as string[];
   return got.length === texts.length ? got.map((c) => c.toUpperCase() === "Y") : null;
 }
+
+/** "Share the influencer list|2026-12-26" lines (one per input, in order) -> clean titles + optional ISO due date. null if the reply can't be trusted (count mismatch). */
+export function parseTitles(text: string, n: number): { title: string; due?: string }[] | null {
+  const got = text.split("\n").map((l) => l.trim().replace(/^\d+[.)]\s*/, "")).filter((l) => l.includes("|")).map((l) => {
+    const i = l.lastIndexOf("|"), title = l.slice(0, i).trim().slice(0, 200), d = l.slice(i + 1).trim();
+    return { title, due: /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : undefined };
+  }).filter((x) => x.title);
+  return got.length === n ? got : null;
+}
+
+/** A client's requests to one of our team members -> proper task titles (verb first, status notes dropped) and due dates. One call per message; null = AI off/failed, the caller keeps the plain titles. */
+export async function tidyTitles(brand: string, lines: string[], today: string): Promise<{ title: string; due?: string }[] | null> {
+  if (!aiOn() || !lines.length) return null;
+  const base = (process.env.AI_BASE_URL ?? "https://api.groq.com/openai/v1").replace(/\/$/, "");
+  const system = `Each numbered line is a request from client ${brand} to a HavStrategy team member. Rewrite it as a task title: verb first, max 12 words, keep names, numbers and dates. Drop status notes and handoff chatter ("Done", "@x to confirm", "we are waiting for"). Then give the due date as YYYY-MM-DD if the line states or implies one (today is ${today}), else -. Output one line per request, in order: title|due. Only the lines.`;
+  let r: Response;
+  for (let tries = 0; ; tries++) { // free tier: one wait-and-retry on 429
+    r = await fetch(`${base}/chat/completions`, {
+    method: "POST", headers: { Authorization: `Bearer ${process.env.AI_API_KEY}`, "Content-Type": "application/json" }, signal: AbortSignal.timeout(25000),
+    body: JSON.stringify({ model: process.env.AI_MODEL ?? "openai/gpt-oss-20b", temperature: 0, max_tokens: 100 * lines.length + 600, reasoning_effort: "low", include_reasoning: false, messages: [{ role: "system", content: system }, { role: "user", content: lines.map((l, k) => `${k + 1}. ${l.slice(0, 400)}`).join("\n") }] }),
+  });
+    if (r.status === 429 && tries < 1) { await new Promise((ok) => setTimeout(ok, Math.min(+(r.headers.get("retry-after") ?? 5), 10) * 1000)); continue; }
+    break;
+  }
+  if (!r.ok) return null;
+  return parseTitles((await r.json()).choices?.[0]?.message?.content ?? "", lines.length);
+}

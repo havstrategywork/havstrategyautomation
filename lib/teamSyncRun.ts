@@ -5,9 +5,9 @@
 import { createHash, createSign } from "node:crypto";
 import { db } from "./db.ts";
 import { notionApi } from "./notion.ts";
-import { aiOn, classifyItems, creativeFeedback } from "./aiTasks.ts";
+import { aiOn, classifyItems, creativeFeedback, tidyTitles } from "./aiTasks.ts";
 import {
-  actionItems, parseMomItem, roleFor, DEFAULT_ROLES, assignedKey, keyOf, defaultPriority, channelFor, initialStatus, isAck, logDbFor, messageText, norm, parseActionLine, parseTodo, propValue, reactors, slackMomItems, statusKey, taskDbFor, taskTitle, titleProp, weekKey,
+  actionItems, clientAsks, parseMomItem, roleFor, DEFAULT_ROLES, assignedKey, keyOf, defaultPriority, channelFor, initialStatus, isAck, logDbFor, messageText, norm, parseActionLine, parseTodo, propValue, reactors, slackMomItems, statusKey, taskDbFor, taskTitle, titleProp, weekKey,
   type Config, type Project, type Schema, type SimpleBlock,
 } from "./teamSync.ts";
 
@@ -180,6 +180,22 @@ export async function syncSlack(cfg: Config, out: Report, only?: string, deadlin
         const link = `${base}/archives/${ch}/p${m.ts.replace(".", "")}${reply ? `?thread_ts=${m.thread_ts}&cid=${ch}` : ""}`;
         const sender = await who(m.user!); // apps like "Notion AI" post as users without a bot_id: not client messages either
         if (fresh && p.logDb && !isAck(text) && !team.has(m.user!) && !bots.has(m.user!)) { if (await logMessage(p.logDb, text, sender || m.user!, link, m.ts, reply ? "reply" : "message")) out.logged++; }
+        if (fresh && !bf && !team.has(m.user!) && !bots.has(m.user!) && !isAck(text)) { // a client handing a team member work (@mention): a task for each person mentioned
+          const d = await db(), ledger: Record<string, number> = (await d.settings.findOne({ _id: "teamSyncMoms" }))?.seen ?? {}, lid = `clientmsg:${ch}:${m.ts}`;
+          const asks = clientAsks(text, (id) => team.has(id) && !bots.has(id)).filter((a) => !ledger[momHash(lid, a.line)]);
+          const plainLines = await Promise.all(asks.map(async (a) => { let l = a.line; for (const id of new Set([...l.matchAll(/<@(\w+)>/g)].map((x) => x[1]))) l = l.replaceAll(`<@${id}>`, `@${(await who(id)) || "team"}`); return l; }));
+          const tidy = await tidyTitles(p.name, plainLines, new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10)).catch((e) => { out.skipped.push(`${p.name}: AI titles unavailable (${(e as Error).message}), plain titles used`); return null; }); // Groq: clean title + due
+          for (const [k, a] of asks.entries()) { // #k: one Slack link per task, so two items for one person are not taken for a duplicate
+            const line = plainLines[k], title = (tidy?.[k]?.title ?? taskTitle(line)).slice(0, 200);
+            for (const id of a.ids) {
+              const name = await who(id), taskDb = name && (await dbOfPerson(cfg, name));
+              if (!taskDb) { out.unassigned.push(`${p.name}: "${title}" (${name || `Slack user ${id}`}: no task database found)`); continue; }
+              if (await addTask(taskDb, p, tagged(name, title), { link: `${link}#${k + 1}`, due: tidy?.[k]?.due, source: "Client Message", body: `${line}\n\nClient message in ${p.name}: ${link}` })) out.tasks++;
+            }
+            ledger[momHash(lid, a.line)] = 1;
+          }
+          await d.settings.updateOne({ _id: "teamSyncMoms" }, { $set: { seen: ledger, updatedAt: new Date() } }, { upsert: true });
+        }
         if (mom.length) { // its action items -> tasks like a Notion MoM; the ledger makes the rescan window harmless
           const d = await db(), ledger: Record<string, number> = (await d.settings.findOne({ _id: "teamSyncMoms" }))?.seen ?? {}, id = `slack:${ch}:${m.ts}`;
           await tasksFromLines(cfg, out, p, id, mom.filter((l) => !ledger[momHash(id, l)]), ledger, cur, await teamNames(cfg), deadline, `From the ${p.name} MoM posted in Slack: ${link}`, "Slack", link);

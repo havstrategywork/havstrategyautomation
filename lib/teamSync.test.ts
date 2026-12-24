@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types lib/teamSync.test.ts
 import assert from "node:assert/strict";
-import { normalizeAi, parseAiLines } from "./aiTasks.ts";
-import { defaultPriority, initialStatus, assignedKey, keyOf, logDbFor, messageText, isAck, parseMomItem, roleFor, taskDbFor, reactors, taskTitle, actionItems, slackMomItems, channelFor, memberByName, parseActionLine, parseConfig, parseTodo, propValue, titleProp, weekKey } from "./teamSync.ts";
+import { normalizeAi, parseAiLines, parseTitles } from "./aiTasks.ts";
+import { defaultPriority, initialStatus, assignedKey, keyOf, logDbFor, messageText, isAck, parseMomItem, roleFor, taskDbFor, reactors, taskTitle, actionItems, slackMomItems, clientAsks, channelFor, memberByName, parseActionLine, parseConfig, parseTodo, propValue, titleProp, weekKey } from "./teamSync.ts";
 
 assert.deepEqual(parseTodo("todo: send <@U1> the <https://x.com/a|report> by Friday"), { title: "send the report by Friday", mentions: ["U1"] });
 assert.deepEqual(parseTodo("Action:  fix CRO <@U1> <@U2>"), { title: "fix CRO", mentions: ["U1", "U2"] });
@@ -120,4 +120,11 @@ assert.deepEqual(actionItems([
 ]), ["Share creatives"]);
 assert.deepEqual(actionItems([{ type: "heading_2", text: "Action items" }, { type: "paragraph", text: "Send the plan" }, { type: "heading_2", text: "Transcript" }, { type: "paragraph", text: "blah" }]), ["Send the plan"]);
 assert.deepEqual(actionItems([{ type: "heading_2", text: "Action items" }, { type: "bulleted_list_item", text: "Do X" }, { type: "paragraph", text: "Transcript" }, { type: "bulleted_list_item", text: "um okay" }]), ["Do X"]);
+const isT = (id: string) => id === "UM" || id === "UR";
+assert.deepEqual(clientAsks("• Share the product photos soon\n• Review the SEO deck (Done <@UM> to review)\n• Review the Reddit strategy (Done <@UR> to review)", isT).map((x) => x.ids), [["UM"], ["UR"]]);
+assert.equal(clientAsks("<@UM> please update the offer banner today", isT).length, 1);
+assert.deepEqual(clientAsks("please update the banner for the launch", isT), []); // no team mention: plain chat
+assert.deepEqual(clientAsks("Thanks <@UM>, looks great!", isT), []);
+assert.deepEqual(parseTitles("1. Confirm Meta account access|-\nShare influencer list|2026-12-26", 2), [{ title: "Confirm Meta account access", due: undefined }, { title: "Share influencer list", due: "2026-12-26" }]);
+assert.equal(parseTitles("only one|-", 2), null);
 console.log("teamSync ok");

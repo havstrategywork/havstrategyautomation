@@ -108,6 +108,14 @@ export function actionItems(blocks: SimpleBlock[]): string[] {
 }
 
 /** A MoM posted as a Slack message (by the team): its action items, found the same way as on a Notion page. Slack bullets/bold are stripped. */
+/** A CLIENT message that hands a team member work: each bullet of a list (2+ bullets) that @mentions one of us, or a short message that @mentions one of us with a request in it. Lines the client keeps for themselves have no team mention, so they never become our tasks. */
+export function clientAsks(text: string, isTeam: (id: string) => boolean): { line: string; ids: string[] }[] {
+  const BUL = /^\s*(?:[-•*▪◦]|\d+[.)])\s+/, mine = (line: string) => [...new Set([...line.matchAll(/<@(\w+)>/g)].map((x) => x[1]).filter(isTeam))];
+  const bullets = text.split("\n").filter((l) => BUL.test(l)).map((l) => l.replace(BUL, "").trim());
+  const lines = bullets.length >= 2 ? bullets : /\b(please|pls|kindly|can you|could you|need|share|send|update|add|change|check|review|confirm|make|create)\b/i.test(text) && text.length <= 600 ? [text.replace(/\s+/g, " ").trim()] : [];
+  return [...new Map(lines.filter((l) => l.length > 15).map((l) => [l, { line: l, ids: mine(l) }])).values()].filter((x) => x.ids.length).slice(0, 15);
+}
+
 export function slackMomItems(text: string): string[] {
   const BUL = /^\s*(?:[-•*▪◦]|\d+[.)])\s+/, BOX = /^(\[ \]|☐|:white_large_square:)\s*/;
   const lines = text.split("\n"), CUE = /\b(will|shall|should|must|agreed|needs? to|asked (?:that|for)|action)\b|\bto (?:share|send|give|provide|set up|handle|prepare|create|submit|confirm|review|suggest|follow|check)\b/i;

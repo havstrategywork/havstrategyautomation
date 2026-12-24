@@ -14,6 +14,13 @@
       "source": "AgriciDaniel/claude-ads",
       "sourceType": "github"
     },
+    "graphic-designer": {
+      "commit": "10ca79c0ec0be0f7654d19cd4f0c86b6fa6ed23b",
+      "computedHash": "f2c09405144d0ff472031679d5b310c850fd35bb537862c4f9b261b7543fcd40",
+      "skillPath": "skills/graphic-designer/SKILL.md",
+      "source": "charlie947/social-media-skills",
+      "sourceType": "github"
+    },
     "meta-ads-creative": {
       "commit": "b913db7c795cb07fb98f1851968bdecd56d1290c",
       "computedHash": "5ffb546f43a68f00990e32f1a98ca4dacea3a2dbabe9fbb3ea66efe922c3ced8",
