@@ -4,6 +4,7 @@ import type { MailStatus } from "./mail";
 import type { BotEdge, BotNode, Vars } from "./botflow";
 import type { ServiceId, Step } from "./onboarding";
 import type { Snapshot } from "./postReview";
+import type { Ad, AdSnapshot, Competitor, Study } from "./adIntel";
 
 // One post under review. Starts from a Notion task (Internal QC = Pending + Task Link), later joined to the live post found in Meta Business Suite; or, for a
 // post nobody reviewed first, created from Business Suite alone. One thread per post in the internal Slack channel (slackTs).
@@ -222,6 +223,11 @@ async function setupIndexes(d: ReturnType<MongoClient["db"]>) {
   await d.collection("logs").createIndex({ env: 1, at: -1 });
   await d.collection("teams").createIndex({ nameLower: 1 }, { unique: true });
   await d.collection("teams").createIndex({ "members.userId": 1 });
+  await d.collection("competitors").createIndex({ nameLower: 1 }, { unique: true });
+  await d.collection("ads").createIndex({ competitorId: 1, source: 1, extId: 1 }, { unique: true });
+  await d.collection("ads").createIndex({ competitorId: 1, active: 1 });
+  await d.collection("studies").createIndex({ status: 1, createdAt: 1 });
+  await d.collection("adSnapshots").createIndex({ adId: 1, day: 1 }, { unique: true });
   await d.collection("onboardingSubmissions").createIndex({ at: -1 });
   await d.collection("onboardingSubmissions").createIndex({ assignedTeamId: 1, at: -1 });
 }
@@ -255,6 +261,10 @@ export async function db() {
     onboardingForm: d.collection<OnboardingFormDoc>("onboardingForm"),
     settings: d.collection<Setting>("settings"),
     logs: d.collection<Log>("logs"),
+    competitors: d.collection<Competitor>("competitors"),
+    ads: d.collection<Ad>("ads"),
+    adSnapshots: d.collection<AdSnapshot>("adSnapshots"),
+    studies: d.collection<Study>("studies"),
   };
 }
 
