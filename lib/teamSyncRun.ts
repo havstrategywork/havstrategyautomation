@@ -219,7 +219,7 @@ export async function syncSlack(cfg: Config, out: Report, only?: string, deadlin
 
 // ---- 1b. client feedback on the creatives the team shares -> "Client Review" of the task row (graphic designers + video editor) ----
 // The team posts a task's Drive link in the client channel. Client replies in that message's thread, and (AI-checked) their next loose messages, are appended to Client Review.
-const FB_PEOPLE = ["Hemant", "Aryan"];
+const FB_PEOPLE = ["Akash", "Aryan"];
 type FbRow = { id: string; db: string; review: string };
 let fbRows: Map<string, FbRow[]> | undefined;
 /** Drive file/folder id found in a Task Link -> the newest row with that link in each person's database. */

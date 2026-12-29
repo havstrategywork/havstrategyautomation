@@ -76,7 +76,7 @@ export function parseMomItem(line: string, names: string[], brandOwner?: string,
 }
 
 /** Who does which kind of work (first names; tasks rotate between the people of a role). Override with TEAM_SYNC_CONFIG "roles". */
-export const DEFAULT_ROLES: Record<string, string[]> = { graphic: ["Aryan", "Hemant"], video: ["Aryan"], website: ["Mayank"], ads: ["Mayank", "Harshita"] };
+export const DEFAULT_ROLES: Record<string, string[]> = { graphic: ["Aryan", "Akash"], video: ["Aryan"], website: ["Mayank"], ads: ["Mayank", "Harshita"] };
 // First match wins, so "ad creatives" is graphic work, not ads, and "shoot a reel for the mood board" is video.
 const RULES: [string, RegExp][] = [
   ["website", /\b(website|web ?site|product pages?|landing pages?|home ?page|shopify|analytics|clarity|pixel|gtm|tracking|access)\b/i],
