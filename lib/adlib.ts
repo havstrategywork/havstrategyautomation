@@ -29,6 +29,12 @@ const norm = (s = "") => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 /** Search results are keyword matches: keep only ads whose Page name is the competitor's (either name contains the other), so "Acme" doesn't pull "Acme Plumbing". */
 export const isPageOf = (pageName: string | undefined, competitor: string) => { const a = norm(pageName), b = norm(competitor); return !!a && !!b && (a.includes(b) || b.includes(a)); };
 
+/** Is this ad account the project's own? By name, or by the legal entity the KT states (brand "Seore" runs ads from "Koal Cosmetics Ad Account"). */
+export function isOwnAccount(account: string, project: string, context: string) {
+  const first = norm(account.trim().split(/\s+/)[0]), legal = context.match(/legal (?:entity|name)\s*:(.*)/i)?.[1] ?? "";
+  return isPageOf(account, project) || (first.length >= 4 && legal.toLowerCase().split(/[^a-z0-9]+/).includes(first));
+}
+
 export function reachOf(r: AdLibRow): Reach | undefined {
   const loc = (r.target_locations ?? []).filter((l) => l.name && !l.excluded).map((l) => l.name!);
   const reach: Reach = { ages: r.target_ages?.length ? `${r.target_ages[0]}-${r.target_ages[r.target_ages.length - 1]}` : undefined, gender: r.target_gender, locations: loc.length ? loc : undefined, euReach: r.eu_total_reach, byAgeGenderCountry: r.age_country_gender_reach_breakdown, payer: r.beneficiary_payers?.[0]?.payer };
@@ -40,6 +46,19 @@ export function fromAdLib(rows: AdLibRow[], competitor: string) {
     extId: r.id, copy: r.ad_creative_bodies?.[0] ?? "", headline: r.ad_creative_link_titles?.[0], mediaUrl: r.ad_snapshot_url,
     startedAt: r.ad_delivery_start_time, active: !r.ad_delivery_stop_time, reach: reachOf(r), // the library doesn't say video/image for these fields: format stays "other", not guessed
   }));
+}
+
+// The client's OWN ad account (Marketing API insights). Meta gives these only for accounts the token can access, never for competitors.
+export type OwnRow = { ad_name?: string; age?: string; gender?: string; region?: string; spend?: string; impressions?: string; reach?: string; frequency?: string; inline_link_clicks?: string;
+  actions?: { action_type: string; value: string }[]; purchase_roas?: { value: string }[] };
+/** One compact line per insight row; CTR and CPC are link-click based. */
+export function ownLine(r: OwnRow): string {
+  const n = (v?: string) => Number(v ?? 0), spend = n(r.spend), impr = n(r.impressions), clicks = n(r.inline_link_clicks);
+  const act = (t: string) => n(r.actions?.find((a) => a.action_type === t)?.value);
+  return [[r.ad_name, r.age, r.gender, r.region].filter(Boolean).join(" ") || "total", `spend ${spend.toFixed(0)}`, `impressions ${impr}`, r.reach && `reach ${r.reach}`,
+    r.frequency && `frequency ${n(r.frequency).toFixed(2)}`, impr && `link CTR ${(clicks / impr * 100).toFixed(2)}%`, clicks && `CPC ${(spend / clicks).toFixed(2)}`,
+    !r.region && `add to cart ${act("add_to_cart")}`, !r.region && `purchases ${act("purchase")}`, // Meta gives no website conversions by region: printing 0 would be false
+    r.purchase_roas?.[0] && `ROAS ${n(r.purchase_roas[0].value).toFixed(2)}`].filter(Boolean).join(", ");
 }
 
 /** The first {...} in a model reply (it may wrap JSON in prose or a code fence). null if there is none or it doesn't parse. */

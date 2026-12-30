@@ -1,6 +1,6 @@
 // Run: node --experimental-strip-types lib/adlib.test.ts
 import assert from "node:assert/strict";
-import { breakdownDigest, fromShortsIntel, reachOf, fromAdLib, isPageOf, parseJsonObject, toPlan } from "./adlib.ts";
+import { breakdownDigest, isOwnAccount, ownLine, fromShortsIntel, reachOf, fromAdLib, isPageOf, parseJsonObject, toPlan } from "./adlib.ts";
 
 assert.ok(isPageOf("Acme Home Decor", "Acme")); assert.ok(!isPageOf("Beta Plumbing", "Acme")); assert.ok(!isPageOf(undefined, "Acme"));
 const ads = fromAdLib([
@@ -24,4 +24,10 @@ assert.equal(si.length, 1); assert.deepEqual([si[0].copy, si[0].format, si[0].ac
 assert.equal(breakdownDigest(null), "");
 const bd = breakdownDigest({ messaging: { personas: ["urban women 25-40"] }, ads: ["ignored"], hook_bank: "x".repeat(5000) }, 100);
 assert.match(bd, /### messaging\n\{"personas"/); assert.ok(!bd.includes("ignored")); assert.ok(bd.length < 400);
+assert.equal(ownLine({ ad_name: "Reel A", spend: "500", impressions: "1000", inline_link_clicks: "20", actions: [{ action_type: "purchase", value: "2" }], purchase_roas: [{ value: "3.5" }] }),
+  "Reel A, spend 500, impressions 1000, link CTR 2.00%, CPC 25.00, add to cart 0, purchases 2, ROAS 3.50");
+assert.equal(ownLine({}), "total, spend 0, impressions 0, add to cart 0, purchases 0");
+const kt = "- Legal entity: Koal Cosmetics India Private Limited";
+assert.ok(isOwnAccount("Koal Cosmetics Ad Account", "Seore", kt)); assert.ok(isOwnAccount("Michri India", "Michri", "")); assert.ok(!isOwnAccount("Michri India", "Seore", kt));
+assert.equal(ownLine({ region: "Delhi", spend: "10" }), "Delhi, spend 10, impressions 0");
 console.log("adlib ok");

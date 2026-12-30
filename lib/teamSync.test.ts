@@ -125,6 +125,7 @@ assert.deepEqual(clientAsks("• Share the product photos soon\n• Review the S
 assert.equal(clientAsks("<@UM> please update the offer banner today", isT).length, 1);
 assert.deepEqual(clientAsks("please update the banner for the launch", isT), []); // no team mention: plain chat
 assert.deepEqual(clientAsks("Thanks <@UM>, looks great!", isT), []);
+assert.deepEqual(clientAsks("<@UM> well received, I will ask our distributor to arrange shipment. We send our Eye moisturizer and Rich cream to them right?", isT), []); // client talking about their own work
 assert.deepEqual(parseTitles("1. Confirm Meta account access|-\nShare influencer list|2026-12-26", 2), [{ title: "Confirm Meta account access", due: undefined }, { title: "Share influencer list", due: "2026-12-26" }]);
 assert.equal(parseTitles("only one|-", 2), null);
 console.log("teamSync ok");

@@ -64,6 +64,10 @@ export async function createBriefPage(parentId: string, title: string, blocks: B
   return { id: r.id, url: r.url };
 }
 
+/** A child page whose content is Markdown (headings, lists, tables): Notion converts it. Same integration as notionApi. */
+export const markdownPage = (parentId: string, title: string, markdown: string) =>
+  call("/pages", "POST", { parent: { type: "page_id", page_id: parentId }, properties: { title: { title: [{ type: "text", text: { content: title.slice(0, 200) } }] } }, markdown }, VERSION, process.env.NOTION_TEAM_KEY ? "NOTION_TEAM_KEY" : "NOTION_API_KEY") as Promise<{ id: string }>;
+
 /** Raw call for the team-sync job (lib/teamSync.ts), using its own integration (NOTION_TEAM_KEY, falling back to NOTION_API_KEY).
  *  Pinned to the 2022-06-28 API so plain database ids work for query/create. */
 export const notionApi = (path: string, method: string, body?: unknown) =>

@@ -76,7 +76,7 @@ export function parseMomItem(line: string, names: string[], brandOwner?: string,
 }
 
 /** Who does which kind of work (first names; tasks rotate between the people of a role). Override with TEAM_SYNC_CONFIG "roles". */
-export const DEFAULT_ROLES: Record<string, string[]> = { graphic: ["Aryan", "Akash"], video: ["Aryan"], website: ["Mayank"], ads: ["Mayank", "Harshita"] };
+export const DEFAULT_ROLES: Record<string, string[]> = { graphic: ["Aryan", "Akash"], video: ["Aryan"], website: ["Mayank"], ads: ["Mayank", "Haider"] };
 // First match wins, so "ad creatives" is graphic work, not ads, and "shoot a reel for the mood board" is video.
 const RULES: [string, RegExp][] = [
   ["website", /\b(website|web ?site|product pages?|landing pages?|home ?page|shopify|analytics|clarity|pixel|gtm|tracking|access)\b/i],
@@ -112,7 +112,7 @@ export function actionItems(blocks: SimpleBlock[]): string[] {
 export function clientAsks(text: string, isTeam: (id: string) => boolean): { line: string; ids: string[] }[] {
   const BUL = /^\s*(?:[-•*▪◦]|\d+[.)])\s+/, mine = (line: string) => [...new Set([...line.matchAll(/<@(\w+)>/g)].map((x) => x[1]).filter(isTeam))];
   const bullets = text.split("\n").filter((l) => BUL.test(l)).map((l) => l.replace(BUL, "").trim());
-  const lines = bullets.length >= 2 ? bullets : /\b(please|pls|kindly|can you|could you|need|share|send|update|add|change|check|review|confirm|make|create)\b/i.test(text) && text.length <= 600 ? [text.replace(/\s+/g, " ").trim()] : [];
+  const lines = bullets.length >= 2 ? bullets : /\b(please|pls|kindly|can you|could you|would you|need you|requesting)\b/i.test(text) && text.length <= 600 ? [text.replace(/\s+/g, " ").trim()] : [];
   return [...new Map(lines.filter((l) => l.length > 15).map((l) => [l, { line: l, ids: mine(l) }])).values()].filter((x) => x.ids.length).slice(0, 15);
 }
 
