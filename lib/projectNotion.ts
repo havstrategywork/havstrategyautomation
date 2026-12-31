@@ -1,7 +1,7 @@
 // Reads a project's knowledge from the "Project Status" Notion database: each row is a brand; its "Brand KT" and "Brand MOM" cells link to the KT page and the MoM page
 // (whose child pages are the individual meetings). The only write is saveStudy: the "Competitor Research" column, laid out like MoM. Uses the team-sync integration (NOTION_TEAM_KEY, else NOTION_API_KEY), which must see Project Status.
-import { markdownPage, notionApi } from "./notion";
-import { blockText, idFromHref, type Block, type Rich } from "./notionText";
+import { markdownPage, notionApi } from "./notion.ts";
+import { blockText, idFromHref, type Block, type Rich } from "./notionText.ts";
 
 async function children(id: string): Promise<Block[]> {
   const out: Block[] = [];

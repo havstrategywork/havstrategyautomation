@@ -438,6 +438,13 @@ One markdown file, saved in the working folder as <YYYY-MM-DD>-competitors-<bran
 5a. Meta ads: its own section, a summary by brand (own ads, creator partnership ads, retailer ads) plus the ad list with Library IDs.
 5b. Google ads: its own section, a table by brand (verified advertiser, domains searched, ad count, what the ads are).
 6. Not collected: anything blocked, missing or unreadable, and why.
+7. Action work: the last section, in exactly this format, because our app turns it into tasks for these two people once the report is saved as a page under the brand's "Competitor Research" in Project Status:
+## Action work
+### Shreya (manager, oversees performance marketing)
+- <task> (due YYYY-MM-DD). Why: <the finding behind it>
+### Mayank (performance marketing)
+- <task> (due YYYY-MM-DD). Why: <the finding behind it>
+3-5 tasks each, most urgent first. Shreya sets priorities, budget split and targets, briefs designers and creators, gets client approvals and data, and reviews Mayank's results; Shreya does not work inside the ad account. Mayank does the hands-on Meta and Google Ads work: tracking, campaigns, audiences, placements, tests, landing-page match, reporting. Start each task with a verb, name the ad, product, budget or number, one action per task, never the same task for both. Stay inside the KT's contracted services and budget.
 Cap at ~3 pages per competitor. Cut anything with no action attached.
 If the person asks for a page instead of a file, publish it as a Claude artifact (Data type): datasets for headline numbers, comparison, creator collabs (brand filter, SEEN/REPORTED tags), ads and plays, plus a caveats section.
 

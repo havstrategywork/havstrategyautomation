@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types lib/teamSync.test.ts
 import assert from "node:assert/strict";
-import { normalizeAi, parseAiLines, parseTitles } from "./aiTasks.ts";
-import { defaultPriority, initialStatus, assignedKey, keyOf, logDbFor, messageText, isAck, parseMomItem, roleFor, taskDbFor, reactors, taskTitle, actionItems, slackMomItems, clientAsks, channelFor, memberByName, parseActionLine, parseConfig, parseTodo, propValue, titleProp, weekKey } from "./teamSync.ts";
+import { fromLine, normalizeAi, normalizeAsks } from "./aiTasks.ts";
+import { defaultPriority, initialStatus, assignedKey, keyOf, logDbFor, messageText, isAck, parseMomItem, roleFor, fixRole, isStanding, isStatement, sameTask, taskDbFor, reactors, taskTitle, actionItems, slackMomItems, clientAsks, channelFor, memberByName, parseActionLine, parseConfig, parseTodo, propValue, titleProp, weekKey } from "./teamSync.ts";
 
 assert.deepEqual(parseTodo("todo: send <@U1> the <https://x.com/a|report> by Friday"), { title: "send the report by Friday", mentions: ["U1"] });
 assert.deepEqual(parseTodo("Action:  fix CRO <@U1> <@U2>"), { title: "fix CRO", mentions: ["U1", "U2"] });
@@ -103,7 +103,6 @@ const L = ["Send the deck", "Client to share logins"], R = ["graphic", "ads"];
 assert.deepEqual(normalizeAi({ items: [{ i: 1, ours: true, title: " Send the deck to Priya ", assignee: "shreya", role: "graphic" }, { i: 2, ours: false, title: "", assignee: "Nobody", role: "x" }] }, L, ["Shreya"], R),
   [{ ours: true, title: "Send the deck to Priya", assignee: "Shreya", role: "graphic" }, { ours: false, title: "Client to share logins", assignee: undefined, role: undefined }]);
 assert.equal(normalizeAi({ items: [{ i: 1, ours: true, title: "x" }] }, L, [], R), null); // a dropped line -> rules for the whole meeting
-assert.deepEqual(parseAiLines("Y|Send deck|Shreya|graphic\nnoise\nn|Share logins | and keys|-|-", 0).items.map((x) => [x.i, x.ours, x.title, x.assignee, x.role]), [[1, true, "Send deck", "Shreya", "graphic"], [2, false, "Share logins|and keys", undefined, undefined]]);
 assert.equal(normalizeAi("nope", L, [], R), null);
 assert.deepEqual(parseMomItem("Agency to share the portfolio", names, "Shreya")?.owners, ["Shreya"]);
 assert.deepEqual(slackMomItems("MINUTES OF MEETING (MoM)\n1. PLAN\n• Akshit will share the creator sheet.\n• Anchor creator: 1, about 70K followers.\n• Irina to give short feedback on 5-10 profiles"), ["Akshit will share the creator sheet.", "Irina to give short feedback on 5-10 profiles"]);
@@ -124,8 +123,16 @@ const isT = (id: string) => id === "UM" || id === "UR";
 assert.deepEqual(clientAsks("• Share the product photos soon\n• Review the SEO deck (Done <@UM> to review)\n• Review the Reddit strategy (Done <@UR> to review)", isT).map((x) => x.ids), [["UM"], ["UR"]]);
 assert.equal(clientAsks("<@UM> please update the offer banner today", isT).length, 1);
 assert.deepEqual(clientAsks("please update the banner for the launch", isT), []); // no team mention: plain chat
-assert.deepEqual(clientAsks("Thanks <@UM>, looks great!", isT), []);
-assert.deepEqual(clientAsks("<@UM> well received, I will ask our distributor to arrange shipment. We send our Eye moisturizer and Rich cream to them right?", isT), []); // client talking about their own work
-assert.deepEqual(parseTitles("1. Confirm Meta account access|-\nShare influencer list|2026-12-26", 2), [{ title: "Confirm Meta account access", due: undefined }, { title: "Share influencer list", due: "2026-12-26" }]);
-assert.equal(parseTitles("only one|-", 2), null);
+assert.deepEqual(clientAsks("Thanks <@UM>, looks great!", isT).map((x) => x.sure), [false]);
+assert.deepEqual(clientAsks("<@UM> well received, I will ask our distributor to arrange shipment. We send our Eye moisturizer and Rich cream to them right?", isT).map((x) => x.sure), [false]); // client talking about their own work: a task only if the AI says so
+assert.deepEqual(clientAsks("<@UM> please update the offer banner today", isT).map((x) => x.sure), [true]);
+assert.deepEqual(normalizeAsks({ items: [{ n: 2, task: true, t: "Fix banner text size", due: "2027-01-02" }, { n: 1, task: false, t: "" }] }, ["ok thanks", "the banner text is too large"]), [{ task: false, title: "ok thanks", due: undefined }, { task: true, title: "Fix banner text size", due: "2027-01-02" }]); // matched by number, not order
+assert.equal(normalizeAsks({ items: [{ n: 1, task: true, t: "x" }] }, ["a", "b"]), null);
+assert.equal(fromLine("Develop plan for marketing anniversary giveaway", "Client (owner not stated): Review the deck and provide feedback on typography"), false); // a real mix-up
+for (const [r, t, want] of [["graphic", "Re-edit the teaser reel with a brighter treatment", "video"], ["graphic", "Chase the videographer for all videos", "video"], ["graphic", "Design the reel cover", "graphic"], ["graphic", "Rework the grid", "graphic"], ["ads", "Add 2 video variations", "ads"], ["ads", "Share the next round of ad creatives", "graphic"], [undefined, "Make a reel", undefined]] as const) assert.equal(fixRole(r, t), want, t);
+assert.equal(roleFor("Send the content calendar today"), "account");
+for (const t of ["The client expressed concerns that the feed appears static", "The focus will be on lifestyle-oriented visuals", "Posting will be planned accordingly once access is available", "Further refinements are required"]) assert.ok(isStatement(t), t);
+for (const t of ["The first batch of six grid posts will be shared with the client", "Send the deck", "Themes to finalise"]) assert.ok(!isStatement(t), t);
+for (const [t, d, want] of [["Maintain the improved creative quality.", "Ongoing", true], ["Ensure that the homepage remains clean.", "During website updates", true], ["Ensure the checkout is fixed", "Immediate", false], ["Keep 10 creatives ready", "2 Jan", false], ["Implement customer reviews", "Upcoming", false]] as const) assert.equal(isStanding(t, d), want, t);
+for (const [a, b, want] of [["Hold follow-up call to walk through calendar and collect Instagram access", "Hold a follow-up call tomorrow (Thursday, December 31) to walk through the content calendar and collect Instagram access.", true], ["Replace old Diwali section with new gift section", "Replace old Diwali section with new gift section on home page", true], ["Send 5 reels to client", "Send 8 reels to client", false], ["Create December content calendar", "Create January content calendar", false], ["Share reference document for creatives", "Share next round ad creatives", false], ["Send content calendar today", "Send content calendar after client confirms visual elements", true], ["Send content calendar for January", "Send content calendar for February", false], ["Fix banner", "Fix banner text size on home page", false]] as const) assert.equal(sameTask(a, b), want, a);
 console.log("teamSync ok");

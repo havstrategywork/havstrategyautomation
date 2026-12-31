@@ -1,6 +1,7 @@
 import { ObjectId } from "mongodb";
 import { db } from "./db";
 import { ADLIB_FIELDS, ADLIB_TARGETING, breakdownDigest, isOwnAccount, ownLine, type OwnRow, fromAdLib, fromShortsIntel, type SiItem, parseJsonObject, toPlan, type AdLibRow, type Plan } from "./adlib";
+import { actionMarkdown, actionWork } from "./actionWork";
 import { ingestAds } from "./adIngest";
 import { scoreAds } from "./adIntel";
 import { graphGet } from "./access/integrations/meta/graph-client";
@@ -165,6 +166,9 @@ export async function runStudy(id: ObjectId) {
       try { strategy = await write(chars); if (i) notes.push(`Only the first ${chars} characters of the KT fit the AI's request limit.`); break; }
       catch (e) { if (i === 2 || !(e as Error).message.startsWith("AI 413")) throw e; }
     }
+    // Who does what next (Shreya, Mayank). The team sync turns this section of the saved page into their tasks; if the AI is busy here, the sync writes the section itself.
+    try { strategy = `${strategy.trim()}\n\n${actionMarkdown(await actionWork(s.project, strategy, new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10), 60_000))}`; }
+    catch (e) { notes.push(`Action work not written yet (${(e as Error).message}): the next team sync adds it.`); }
     await studies.updateOne({ _id: id }, { $set: { status: "done", strategy: strategy.trim(), competitors: plan.competitors.map((c) => c.name), ...(breakdown && { breakdown }), note: notes.join(" ").slice(0, 500), updatedAt: new Date() } });
     // A Notion failure must not fail a finished study: it stays on the Competitors page with the reason in its note.
     try { await saveStudy(s.project, strategy.trim(), s.createdAt); }

@@ -4,7 +4,7 @@
 // Pure functions only (no network) so lib/teamSync.test.ts can run them; the I/O lives in lib/teamSyncRun.ts.
 
 export type Member = { name: string; slackId: string; taskDb: string };
-export type Project = { name: string; channel?: string /* only if the Slack channel isn't "<name>-x-havstrategy" */; projectPage: string; logDb?: string; momDb?: string; momPage?: string /* the brand's "<Brand> MoM" page, found via Project Status "Brand MOM" */; owner?: string /* team member who gets this brand's HavStrategy-side MoM items; set in TEAM_SYNC_CONFIG */; team?: string[] /* first names working on this brand: role-routed tasks go ONLY to these people; unset = everyone in the role */ };
+export type Project = { name: string; channel?: string /* only if the Slack channel isn't "<name>-x-havstrategy" */; projectPage: string; logDb?: string; momDb?: string; momPage?: string /* the brand's "<Brand> MoM" page, found via Project Status "Brand MOM" */; research?: string /* the brand's "<Brand> Competitor Research" page, found via Project Status "Competitor Research" */; owner?: string /* team member who gets this brand's HavStrategy-side MoM items; set in TEAM_SYNC_CONFIG */; team?: string[] /* first names working on this brand: role-routed tasks go ONLY to these people; unset = everyone in the role */ };
 /** TEAM_SYNC_CONFIG "projects" entries only OVERRIDE what is auto-found (Project Status rows, "<name>-x-havstrategy" channels, "<name> ... Log" databases). */
 export type Override = Partial<Project> & { name: string; skip?: boolean /* leave this project out entirely */ };
 export type Config = { team?: Member[] /* optional: people are found by name in Notion when absent */; projects: Override[]; weeklyChecklist?: string[]; roles?: Record<string, string[]> /* overrides DEFAULT_ROLES */ };
@@ -76,16 +76,35 @@ export function parseMomItem(line: string, names: string[], brandOwner?: string,
 }
 
 /** Who does which kind of work (first names; tasks rotate between the people of a role). Override with TEAM_SYNC_CONFIG "roles". */
-export const DEFAULT_ROLES: Record<string, string[]> = { graphic: ["Aryan", "Akash"], video: ["Aryan"], website: ["Mayank"], ads: ["Mayank", "Haider"] };
+export const DEFAULT_ROLES: Record<string, string[]> = { account: ["Shreya", "Ishika"], graphic: ["Aryan", "Akash"], video: ["Aryan"], website: ["Mayank"], ads: ["Mayank", "Haider"] };
 // First match wins, so "ad creatives" is graphic work, not ads, and "shoot a reel for the mood board" is video.
 const RULES: [string, RegExp][] = [
+  ["account", /\b(content calendar|calendar|meeting minutes|follow-?up call|deck|client approval)\b/i],
   ["website", /\b(website|web ?site|product pages?|landing pages?|home ?page|shopify|analytics|clarity|pixel|gtm|tracking|access)\b/i],
-  ["video", /\b(reels?|shoot|videos?|edit(ing)?|b-?rolls?|voice ?over|footage|clips?|script)\b/i],
+  ["video", /\b(reels?|shoots?|videos?|videograph\w*|(re-?)?edit(ing)?|teaser|b-?rolls?|voice ?over|footage|clips?|script)\b/i],
   ["graphic", /\b(creatives?|carousels?|banners?|logos?|design|mood ?boards?|posters?|thumbnails?|graphics?|visuals?|static|illustrat\w*|animat\w*|word ?mark|letterhead|visiting card)\b/i],
   ["ads", /\b(ads?|campaigns?|retarget\w*|roas|budget|performance|catalog(ue)?|instagram shop)\b/i],
 ];
 /** The kind of work a task is (a key of the roles map), or undefined when no rule fits. */
 export const roleFor = (title: string) => RULES.find(([, re]) => re.test(title))?.[0];
+const VIDEO = /\b(reels?|videos?|videograph\w*|b-?rolls?|footage|voice ?over|raw clips?|teaser|shoots?)\b/i, STILL = /\b(covers?|thumbnails?|posters?|statics?|carousels?)\b/i;
+/** Video work is never graphic work, whatever the AI or an "Owner: Creative Team" cell says: `role`, corrected by what the note itself is about. */
+export const fixRole = (role: string | undefined, text: string) => (role === "graphic" && VIDEO.test(text) && !STILL.test(text) ? "video" : role === "ads" && /\bad creatives?\b/i.test(text) ? "graphic" : role);
+
+/** A line that states something instead of asking for something: a goal, a concern, a direction. Only used where no AI has judged the line. */
+export const isStatement = (line: string) => /^(the|this|these|that|it|they|there|overall|posting|further|currently)\b/i.test(line.trim()) && !/\b(will|to) be (shared|sent|delivered|submitted|provided|uploaded|published)\b/i.test(line);
+/** Standing advice ("Maintain the improved quality", "Ensure the homepage remains clean") with no date or urgency: nothing to tick off. */
+export const isStanding = (item: string, due = "") => (/^(maintain|continue|keep|track progress|monitor)\b/i.test(item.trim()) || /^ensure\b.*\b(remains?|stays?|continues?)\b/i.test(item.trim())) && !/\d|immediate|urgent|asap|today|tomorrow|(mon|tues|wednes|thurs|fri|satur)day/i.test(due);
+
+const STOP = new Set("the and for with from that this into our your their will should team client before after once all any new today tomorrow".split(" "));
+const tokens = (t: string) => new Set((t.toLowerCase().replace(/\(by [^)]*\)/g, "").match(/[\p{L}\d]{2,}/gu) ?? []).filter((w) => !STOP.has(w) && (w.length > 2 || /\d/.test(w))).map((w) => w.slice(0, 5)));
+/** The same task in other words: at least 80% of the shorter title's words (3+) are in the longer one, and neither names a number or month the other contradicts. Meeting notes get reworded and re-saved. */
+export function sameTask(a: string, b: string): boolean {
+  const x = tokens(a), y = tokens(b), [s, l] = x.size <= y.size ? [x, y] : [y, x], num = (t: Set<string>) => [...t].filter((w) => /^(\d.*|janua|febru|march|april|june|july|augus|septe|octob|novem|decem|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)$/.test(w));
+  if (s.size < 3) return norm(a) === norm(b);
+  if (num(x).length && num(y).length && !num(x).some((n) => y.has(n))) return false;
+  return [...s].filter((w) => l.has(w)).length / s.size >= 0.8;
+}
 
 export type SimpleBlock = { type: string; text: string; checked?: boolean };
 
@@ -108,12 +127,12 @@ export function actionItems(blocks: SimpleBlock[]): string[] {
 }
 
 /** A MoM posted as a Slack message (by the team): its action items, found the same way as on a Notion page. Slack bullets/bold are stripped. */
-/** A CLIENT message that hands a team member work: each bullet of a list (2+ bullets) that @mentions one of us, or a short message that @mentions one of us with a request in it. Lines the client keeps for themselves have no team mention, so they never become our tasks. */
-export function clientAsks(text: string, isTeam: (id: string) => boolean): { line: string; ids: string[] }[] {
+/** A CLIENT message that hands a team member work: each bullet of a list (2+ bullets) that @mentions one of us, or a short message that @mentions one of us. The AI then says which are work and which are chat (clientTasks); `sure` = the wording alone asks for something, used when there is no AI. Lines the client keeps for themselves have no team mention, so they never become our tasks. */
+export function clientAsks(text: string, isTeam: (id: string) => boolean): { line: string; ids: string[]; sure: boolean }[] {
   const BUL = /^\s*(?:[-•*▪◦]|\d+[.)])\s+/, mine = (line: string) => [...new Set([...line.matchAll(/<@(\w+)>/g)].map((x) => x[1]).filter(isTeam))];
   const bullets = text.split("\n").filter((l) => BUL.test(l)).map((l) => l.replace(BUL, "").trim());
-  const lines = bullets.length >= 2 ? bullets : /\b(please|pls|kindly|can you|could you|would you|need you|requesting)\b/i.test(text) && text.length <= 600 ? [text.replace(/\s+/g, " ").trim()] : [];
-  return [...new Map(lines.filter((l) => l.length > 15).map((l) => [l, { line: l, ids: mine(l) }])).values()].filter((x) => x.ids.length).slice(0, 15);
+  const lines = bullets.length >= 2 ? bullets : text.length <= 600 ? [text.replace(/\s+/g, " ").trim()] : [], sure = bullets.length >= 2 || /\b(please|pls|kindly|can you|could you|would you|need you|requesting)\b/i.test(text);
+  return [...new Map(lines.filter((l) => l.length > 15).map((l) => [l, { line: l, ids: mine(l), sure }])).values()].filter((x) => x.ids.length).slice(0, 15);
 }
 
 export function slackMomItems(text: string): string[] {

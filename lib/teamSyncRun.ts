@@ -5,9 +5,11 @@
 import { createHash, createSign } from "node:crypto";
 import { db } from "./db.ts";
 import { notionApi } from "./notion.ts";
-import { aiOn, classifyItems, creativeFeedback, tidyTitles } from "./aiTasks.ts";
+import { actionBlocks, actionWork, readActions } from "./actionWork.ts";
+import { pageText } from "./projectNotion.ts";
+import { aiOn, classifyItems, clientTasks, creativeFeedback } from "./aiTasks.ts";
 import {
-  actionItems, clientAsks, parseMomItem, roleFor, DEFAULT_ROLES, assignedKey, keyOf, defaultPriority, channelFor, initialStatus, isAck, logDbFor, messageText, norm, parseActionLine, parseTodo, propValue, reactors, slackMomItems, statusKey, taskDbFor, taskTitle, titleProp, weekKey,
+  actionItems, clientAsks, parseMomItem, roleFor, fixRole, isStanding, isStatement, sameTask, DEFAULT_ROLES, assignedKey, keyOf, defaultPriority, channelFor, initialStatus, isAck, logDbFor, messageText, norm, parseActionLine, parseTodo, propValue, reactors, slackMomItems, statusKey, taskDbFor, taskTitle, titleProp, weekKey,
   type Config, type Project, type Schema, type SimpleBlock,
 } from "./teamSync.ts";
 
@@ -67,7 +69,7 @@ async function dbOfPerson(cfg: Config, name: string): Promise<string | undefined
 }
 
 /** The projects: every row of the "Project Status" database (minus HS / ALL brands), with config overrides merged in. */
-async function loadProjects(cfg: Config, only?: string): Promise<Project[]> {
+async function loadProjects(cfg: Config, only?: string, skipped = false): Promise<Project[]> {
   const dbs = await allDbs(), ps = dbs.find((d) => /^project status/i.test(d.title));
   if (!ps) throw new Error('No "Project Status" database visible to the Notion integration (share the Project Status page with it)');
   const rows = ((await notionApi(`/databases/${ps.id}/query`, "POST", { page_size: 100 })) as { results: { id: string; properties: Record<string, { type: string; title?: { plain_text: string }[]; rich_text?: { href?: string | null }[]; multi_select?: { name: string }[] }> }[] }).results;
@@ -75,9 +77,10 @@ async function loadProjects(cfg: Config, only?: string): Promise<Project[]> {
     const name = (Object.values(r.properties).find((x) => x.type === "title")?.title ?? []).map((t) => t.plain_text).join("").trim();
     if (!name || SKIP.has(norm(name)) || /^(hs|all brands)$/i.test(name) || (only && norm(only) !== norm(name))) return [];
     const o = cfg.projects.find((x) => norm(x.name) === norm(name));
-    if (o?.skip) return [];
+    if (o?.skip && !skipped) return [];
     const momHref = r.properties["Brand MOM"]?.rich_text?.find((t) => t.href)?.href?.replace(/-/g, "").match(/[0-9a-f]{32}/i)?.[0]; // "Project Status" > Brand MOM links the brand's MoM page
-    return [{ name, projectPage: r.id, channel: o?.channel, logDb: o?.logDb ?? logDbFor(name, dbs), momDb: o?.momDb, momPage: o?.momPage ?? momHref, owner: o?.owner, team: (r.properties.Team?.multi_select ?? []).map((x) => x.name).concat(o?.team ?? []).filter(Boolean) }];
+    const research = r.properties["Competitor Research"]?.rich_text?.find((t) => t.href)?.href?.replace(/-/g, "").match(/[0-9a-f]{32}/i)?.[0];
+    return [{ name, projectPage: r.id, research, channel: o?.channel, logDb: o?.logDb ?? logDbFor(name, dbs), momDb: o?.momDb, momPage: o?.momPage ?? momHref, owner: o?.owner, team: (r.properties.Team?.multi_select ?? []).map((x) => x.name).concat(o?.team ?? []).filter(Boolean) }];
   });
 }
 
@@ -89,7 +92,24 @@ async function setCursor(key: string, value: string) {
 
 /** A task row in the task database `taskDb`. Returns false when it already exists: same Slack link (any status), or same title on the
  *  same project while still open. Property names differ per person's database, so they are looked up, not assumed. */
-export async function addTask(taskDb: string, project: Project | undefined, title: string, extra: { link?: string; source: string; due?: string; anyStatus?: boolean; body?: string }) {
+const OPEN_DAYS = 14, DONE_DAYS = 3; // a reworded copy counts as the same task while the first is open (two weeks), or for 3 days after it was made even if done
+const recent = new Map<string, Promise<{ title: string; done: boolean; at: string; project?: string }[]>>();
+/** Is a task saying the same thing already in this person's database for this brand? Read once per database per run. */
+async function already(taskDb: string, project: Project | undefined, title: string): Promise<boolean> {
+  const s = await schemaOf(taskDb), sk = statusKey(s), at = (days: number) => new Date(Date.now() - days * 86400_000).toISOString();
+  if (!recent.has(taskDb)) recent.set(taskDb, (async () => {
+    const rows: { title: string; done: boolean; at: string; project?: string }[] = [];
+    for (let c = ""; ; ) {
+      const j = (await notionApi(`/databases/${taskDb}/query`, "POST", { page_size: 100, filter: { timestamp: "created_time", created_time: { on_or_after: at(OPEN_DAYS) } }, ...(c && { start_cursor: c }) })) as { results: { created_time: string; properties: Record<string, any> }[]; has_more: boolean; next_cursor: string };
+      rows.push(...j.results.map((r) => ({ title: (r.properties[titleProp(s)]?.title ?? []).map((t: { plain_text: string }) => t.plain_text).join(""), done: sk ? /done|complete/i.test(r.properties[sk]?.status?.name ?? "") : false, at: r.created_time, project: r.properties["Project"]?.relation?.[0]?.id })));
+      if (!j.has_more) return rows;
+      c = j.next_cursor;
+    }
+  })());
+  return (await recent.get(taskDb)!).some((r) => (!project || r.project === project.projectPage) && (!r.done || r.at > at(DONE_DAYS)) && sameTask(r.title, title));
+}
+
+export async function addTask(taskDb: string, project: Project | undefined, title: string, extra: { link?: string; source: string; due?: string; anyStatus?: boolean; body?: string; asked?: boolean /* someone explicitly asked for this task (todo: / 📝): never treated as a rewording of another */ }) {
   const s = await schemaOf(taskDb), tp = titleProp(s), sk = statusKey(s), dk = assignedKey(s), pr = defaultPriority(s);
   const byLink = extra.link && s["Slack Message URL"]?.type === "url";
   if (byLink && await find(taskDb, { property: "Slack Message URL", url: { equals: extra.link } })) return false;
@@ -98,11 +118,13 @@ export async function addTask(taskDb: string, project: Project | undefined, titl
   if (project && s["Project"]?.type === "relation") dup.push({ property: "Project", relation: { contains: project.projectPage } });
   if (sk && !extra.anyStatus) dup.push({ property: sk, status: { does_not_equal: "Done" } });
   if (await find(taskDb, { and: dup })) return false;
+  if (!extra.asked && await already(taskDb, project, title)) return false;
   await createPage(taskDb, {
     ...propValue(s, tp, title), ...propValue(s, "Project", project?.projectPage), ...(sk ? propValue(s, sk, initialStatus(s[sk].status)) : {}),
     ...(dk ? propValue(s, dk, new Date().toISOString()) : {}), ...(pr ? propValue(s, pr[0], pr[1]) : {}), ...propValue(s, "Slack Message URL", extra.link), ...propValue(s, "Task Source", extra.source),
     ...(extra.due ? propValue(s, "Due date", extra.due) : {}),
   }, extra.body ? paras(extra.body) : undefined); // the note exactly as written in the MoM
+  (await recent.get(taskDb))?.push({ title, done: false, at: new Date().toISOString(), project: project?.projectPage }); // two wordings in one run
   return true;
 }
 
@@ -184,13 +206,13 @@ export async function syncSlack(cfg: Config, out: Report, only?: string, deadlin
           const d = await db(), ledger: Record<string, number> = (await d.settings.findOne({ _id: "teamSyncMoms" }))?.seen ?? {}, lid = `clientmsg:${ch}:${m.ts}`;
           const asks = clientAsks(text, (id) => team.has(id) && !bots.has(id)).filter((a) => !ledger[momHash(lid, a.line)]);
           const plainLines = await Promise.all(asks.map(async (a) => { let l = a.line; for (const id of new Set([...l.matchAll(/<@(\w+)>/g)].map((x) => x[1]))) l = l.replaceAll(`<@${id}>`, `@${(await who(id)) || "team"}`); return l; }));
-          const tidy = await tidyTitles(p.name, plainLines, new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10)).catch((e) => { out.skipped.push(`${p.name}: AI titles unavailable (${(e as Error).message}), plain titles used`); return null; }); // Groq: clean title + due
+          const ai = await clientTasks(p.name, plainLines, new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10)).catch((e) => { out.skipped.push(`${p.name}: AI unavailable (${(e as Error).message}), only clear requests became tasks`); return null; }); // Groq: work or chat, clean title, due
           for (const [k, a] of asks.entries()) { // #k: one Slack link per task, so two items for one person are not taken for a duplicate
-            const line = plainLines[k], title = (tidy?.[k]?.title ?? taskTitle(line)).slice(0, 200);
-            for (const id of a.ids) {
+            const line = plainLines[k], title = (ai?.[k]?.title ?? taskTitle(line)).slice(0, 200), isTask = ai ? ai[k].task : a.sure;
+            for (const id of isTask ? a.ids : []) {
               const name = await who(id), taskDb = name && (await dbOfPerson(cfg, name));
               if (!taskDb) { out.unassigned.push(`${p.name}: "${title}" (${name || `Slack user ${id}`}: no task database found)`); continue; }
-              if (await addTask(taskDb, p, tagged(name, title), { link: `${link}#${k + 1}`, due: tidy?.[k]?.due, source: "Client Message", body: `${line}\n\nClient message in ${p.name}: ${link}` })) out.tasks++;
+              if (await addTask(taskDb, p, tagged(name, title), { link: `${link}#${k + 1}`, due: ai?.[k]?.due, source: "Client Message", body: `${line}\n\nClient message in ${p.name}: ${link}` })) out.tasks++;
             }
             ledger[momHash(lid, a.line)] = 1;
           }
@@ -208,7 +230,7 @@ export async function syncSlack(cfg: Config, out: Report, only?: string, deadlin
         for (const id of people) {
           const name = await who(id), taskDb = name && (await dbOfPerson(cfg, name));
           if (!taskDb) { out.unassigned.push(`${p.name}: "${title}" (${name || `Slack user ${id}`}: no task database found)`); continue; }
-          if (await addTask(taskDb, p, tagged(name, title), { link, source: "Slack" })) out.tasks++;
+          if (await addTask(taskDb, p, tagged(name, title), { link, source: "Slack", asked: true })) out.tasks++;
         }
         if (fresh) await setCursor(`${bf ? "bf" : "slack"}:${ch}`, m.ts); // per message: a crash resumes after the last one that fully worked
       }
@@ -345,19 +367,25 @@ const teamNames = async (cfg: Config) => [...new Set([...(cfg.team ?? []).map((m
 /** Action-item lines of one meeting (a Notion page or a Slack message, `id`) -> tasks: AI reads them in one call (keyword rules if it is off or fails),
  *  then named assignee > role pool (rotating) > brand owner > unassigned. Handled lines go into `seen`. Returns false if anything failed or time ran out. */
 async function tasksFromLines(cfg: Config, out: Report, p: Project, id: string, lines: string[], seen: Record<string, number>, cur: Record<string, string>, names: string[], deadline: number, note: string, source: string, link?: string) {
-  const roles = cfg.roles ?? DEFAULT_ROLES;
+  const roles: Record<string, string[]> = { account: DEFAULT_ROLES.account, ...(cfg.roles ?? DEFAULT_ROLES) };
   const ai = lines.length && aiOn() ? await classifyItems(p.name, lines, names, roles).catch((e) => { out.skipped.push(`${p.name} ${source}: AI unavailable (${(e as Error).message}), keyword rules used`); return null; }) : null;
   let clean = true;
   for (const [k, line] of lines.entries()) {
     const h = momHash(id, line);
     if (Date.now() > deadline) return false;
     try {
+      if (/^client\b[^:]{0,40}:/i.test(line) || (!ai && isStatement(line))) { seen[h] = 1; continue; } // written down as the client's, or a statement (only guessed at when no AI read it)
       const x = ai?.[k];
       const a: { title: string; owners: string[]; due?: string; role?: string } | null = x ? (x.ours ? { title: x.title, owners: x.assignee ? [x.assignee] : [], role: x.role } : null) : parseMomItem(line, names);
       if (!a) { seen[h] = 1; continue; } // the client's action item, not ours
       if (!a.owners.length) { // route by kind of work: graphic -> GDs, ads -> performance team ...; rotates inside a role
-        const role = a.role ?? roleFor(a.title), mine = p.team?.length ? p.team.map(norm) : undefined, pool = role ? roles[role]?.filter((n) => !mine || mine.includes(norm(n))) : undefined;
-        if (pool?.length) { const k = `rr:${mine ? p.name + ":" : ""}${role}`, n = +(cur[k] ?? 0); a.owners = [pool[n % pool.length]]; cur[k] = String(n + 1); await setCursor(k, String(n + 1)); }
+        const role = fixRole(a.role ?? roleFor(a.title), line), mine = p.team?.length ? p.team.map(norm) : undefined, pool = role ? roles[role]?.filter((n) => !mine || mine.includes(norm(n))) : undefined;
+        if (pool?.length) { // a rewording must not rotate to the next person
+          const dbs = await Promise.all(pool.map((n) => dbOfPerson(cfg, n)));
+          let dup = false; for (const x of dbs) if (x && await already(x, p, a.title)) { dup = true; break; }
+          if (dup) { seen[h] = 1; continue; }
+          const k = `rr:${mine ? p.name + ":" : ""}${role}`, n = +(cur[k] ?? 0); a.owners = [pool[n % pool.length]]; cur[k] = String(n + 1); await setCursor(k, String(n + 1));
+        }
         else if (p.owner) a.owners = [p.owner];
       }
       if (!a.owners.length) { out.unassigned.push(`${p.name} ${source}: ${a.title}`); seen[h] = 1; continue; }
@@ -398,6 +426,40 @@ export async function syncMoms(cfg: Config, out: Report, only?: string, deadline
   }
 }
 
+// ---- 2b. competitor analyses -> tasks for Shreya (manager) and Mayank (performance marketing) ----
+const STUDY_DAYS = 14, SETTLE_MS = 10 * 60_000; // older analyses are history; one edited in the last 10 minutes may still be being written
+/** Every page under a brand's "Competitor Research" is one analysis. Its "Action work" section (lib/actionWork.ts) becomes tasks, once per page (cursor "study:<page>").
+ *  A page without that section (written by hand, or the AI was busy when it was made) gets one written from its text first. `dry` only reports, and writes nothing. */
+export async function syncStudies(cfg: Config, out: Report, opts: { only?: string; dry?: boolean } = {}, deadline = Date.now() + 50_000) {
+  const cur = await cursors(), since = new Date(Date.now() - STUDY_DAYS * 86400_000).toISOString();
+  for (const p of await loadProjects(cfg, opts.only, true)) { // "skip" is for brands with no Slack channel; their analyses still count
+    if (!p.research) continue;
+    try {
+      for (const id of await meetingPages(p.research, since)) {
+        const key = `study:${id.replace(/-/g, "")}`;
+        if (cur[key]) continue;
+        const pg = (await notionApi(`/pages/${id}`, "GET")) as { created_time: string; last_edited_time: string };
+        if (pg.created_time < since || Date.now() - Date.parse(pg.last_edited_time) < SETTLE_MS) continue;
+        if (Date.now() > deadline) { out.skipped.push(`${p.name} competitor analysis: out of time, next run continues`); return; }
+        let work = readActions(await blocksOf(id));
+        if (!work.length) {
+          work = await actionWork(p.name, await pageText(id, 0, 16000), new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10));
+          if (!opts.dry) await notionApi(`/blocks/${id}/children`, "PATCH", { children: actionBlocks(work).map((b) => ({ object: "block", type: b.type, [b.type]: { rich_text: rt(b.text.slice(0, 1900)) } })) });
+        }
+        let clean = true;
+        for (const a of work) {
+          const by = a.due ? ` (by ${new Date(`${a.due}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })})` : ""; // the task tables have no due-date column
+          if (opts.dry) { out.skipped.push(`would add for ${a.owner}: ${a.title}${by}${a.why ? ` | ${a.why}` : ""}`); continue; }
+          const taskDb = await dbOfPerson(cfg, a.owner);
+          if (!taskDb) { clean = false; out.unassigned.push(`${p.name} competitor analysis: ${a.title} (@${a.owner}: no task database found)`); continue; }
+          if (await addTask(taskDb, p, tagged(a.owner, a.title + by), { source: "Competitor Analysis", due: a.due, body: `${a.why ? `Why: ${a.why}\n\n` : ""}From the ${p.name} competitor analysis: https://app.notion.com/p/${id.replace(/-/g, "")}` })) out.tasks++;
+        }
+        if (clean && !opts.dry) await setCursor(key, new Date().toISOString());
+      }
+    } catch (e) { out.errors.push(`${p.name} competitor analysis: ${(e as Error).message}`); }
+  }
+}
+
 // ---- 3. weekly checklist for every team member (the config's "team", else the members of #all-havstrategy found by name) ----
 async function teamDbs(cfg: Config): Promise<{ name: string; db: string }[]> {
   if (testing) { const db = await dbOfPerson(cfg, TEST_ONLY); return db ? [{ name: TEST_ONLY, db }] : []; }
@@ -433,7 +495,6 @@ export async function weeklyChecklists(cfg: Config, out: Report) {
 // ---- 3. Client feedback pages -> tasks ("Client Feedback" database: one row per brand, weekly child pages with an "Action items" table: Action item | Owner | Due date | Status) ----
 // Owner is usually a team or a role ("Performance Marketing", "Creative Team"), sometimes a name. Names win; otherwise each matched role rotates inside the brand's Team column.
 const FB_ROLES: [string, RegExp][] = [["ads", /performance|\bads?\b|campaign|paid/i], ["website", /website|\bcro\b|develop|\bweb\b/i], ["video", /video|reel|edit/i], ["graphic", /creative|design|graphic/i], ["account", /account/i]];
-const ACCOUNT = ["Shreya", "Ishika"]; // the managers: "Account / Client Coordination" items
 const cellText = (c: { plain_text: string }[]) => c.map((t) => t.plain_text).join("").trim();
 
 /** `dry` only reports what it would create. `days` re-reads pages edited in the last N days (the handled-lines ledger makes that safe); without it a run reads
@@ -466,12 +527,13 @@ export async function syncFeedbackTasks(cfg: Config, out: Report, opts: { dry?: 
           if (!item || /done|complete/i.test(status)) continue;
           const h = momHash(page.id, item);
           if (seen[h]) continue;
+          if (isStanding(item, due)) { if (!opts.dry) seen[h] = 1; else out.skipped.push(`standing advice, no task: ${item.slice(0, 80)}`); continue; }
           const named = names.filter((n) => new RegExp(`\\b${n}\\b`, "i").test(owner));
-          const kinds = named.length ? [] : FB_ROLES.filter(([, re]) => re.test(owner)).map(([r]) => r);
+          const kinds = named.length ? [] : FB_ROLES.filter(([, re]) => re.test(owner)).map(([r]) => fixRole(r, item)!);
           if (!named.length && !kinds.length && /manage|coordinat|client|communicat|slack/i.test(owner)) kinds.push("account"); // a bare "Manager" / "Coordination" = the managers
           const who = [...named];
-          for (const k of kinds) {
-            const mine = p.team?.length ? p.team.map(norm) : undefined, pool = (k === "account" ? ACCOUNT : roles[k] ?? []).filter((n) => !mine || mine.includes(norm(n)));
+          for (const k of new Set(kinds)) {
+            const mine = p.team?.length ? p.team.map(norm) : undefined, pool = (roles[k] ?? DEFAULT_ROLES[k] ?? []).filter((n) => !mine || mine.includes(norm(n)));
             if (!pool.length) { out.unassigned.push(`${p.name} feedback: ${item} (${owner}: nobody on the brand's Team for "${k}")`); continue; }
             const ck = `rr:fb:${p.name}:${k}`, n = +(cur[ck] ?? 0); who.push(pool[n % pool.length]); cur[ck] = String(n + 1); if (!opts.dry) await setCursor(ck, String(n + 1));
           }
