@@ -5,6 +5,7 @@ import type { BotEdge, BotNode, Vars } from "./botflow";
 import type { ServiceId, Step } from "./onboarding";
 import type { Snapshot } from "./postReview";
 import type { Ad, AdSnapshot, Competitor, Study } from "./adIntel";
+import type { AdState } from "./adVerdict";
 
 // One post under review. Starts from a Notion task (Internal QC = Pending + Task Link), later joined to the live post found in Meta Business Suite; or, for a
 // post nobody reviewed first, created from Business Suite alone. One thread per post in the internal Slack channel (slackTs).
@@ -187,6 +188,7 @@ export type OnboardingFormDoc = { _id: string; version: number; steps: Step[]; u
 // dashboard settings, one doc per area: _id "onboardingSheet" is where answers go, "onboardingNotion" where the brief page is created
 export type Setting = { _id: string; sheetUrl?: string; sheetId?: string; sheetName?: string; tab?: string; pageId?: string; pageUrl?: string; pageTitle?: string; seen?: Record<string, number> /* _id "teamSyncMoms": MoM lines already turned into tasks */; cursors?: Record<string, string> /* _id "teamSync": last Slack ts / MoM edit time handled per source */; updatedAt: Date; by?: string };
 export type Log = { _id?: ObjectId; at: Date; env: "local" | "deployed"; kind: "api" | "email"; method?: string; path?: string; query?: string; status?: number; ms?: number; note?: string; ua?: string }; // see lib/logs.ts
+export type AdVerdict = AdState & { _id: string /* Meta ad id */; account: string; name: string; campaign: string }; // our own live ads: current verdict + past calls (app/api/cron/ads-verdicts)
 export type BotSeen = { _id: string; at: Date }; // webhook message ids already handled (Meta retries)
 
 // Reuse one connection across requests and dev hot reloads. A FAILED attempt is forgotten, so the next request retries
@@ -265,6 +267,7 @@ export async function db() {
     ads: d.collection<Ad>("ads"),
     adSnapshots: d.collection<AdSnapshot>("adSnapshots"),
     studies: d.collection<Study>("studies"),
+    adVerdicts: d.collection<AdVerdict>("adVerdicts"),
   };
 }
 

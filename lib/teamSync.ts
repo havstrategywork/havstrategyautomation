@@ -75,11 +75,20 @@ export function parseMomItem(line: string, names: string[], brandOwner?: string,
   return { title: title.charAt(0).toUpperCase() + title.slice(1), owners: [...new Set(owners)], due: a.due };
 }
 
-/** Who does which kind of work (first names; tasks rotate between the people of a role). Override with TEAM_SYNC_CONFIG "roles". */
-export const DEFAULT_ROLES: Record<string, string[]> = { account: ["Shreya", "Ishika"], graphic: ["Aryan", "Akash"], video: ["Aryan"], website: ["Mayank"], ads: ["Mayank", "Haider"] };
+/** Who does which kind of work (first names; tasks rotate between the people of a role). Override a role with TEAM_SYNC_CONFIG "roles". */
+export const DEFAULT_ROLES: Record<string, string[]> = { account: ["Shreya", "Ishika", "Atharvan"], social: ["Ishika", "Adarsh"], graphic: ["Aryan", "Akash", "Shubhi"], video: ["Aryan"], website: ["Mayank"], ads: ["Mayank", "Haider", "Tushar"] };
+const SPELLINGS: Record<string, string> = { atharavan: "Atharvan", subhi: "Shubhi" }; // how Notion titles write them -> how the roles do
+/** First name in its one agreed spelling. */
+export const personName = (name: string) => { const first = name.trim().split(/\s+/)[0]; return SPELLINGS[first.toLowerCase()] ?? first; };
+/** The people of a role who are on the brand's Team (everyone in the role when the brand has no Team). Social work on a brand without a social person goes to its managers. */
+export const poolFor = (roles: Record<string, string[]>, role: string, team?: string[]): string[] => {
+  const mine = team?.length ? team.map((n) => norm(personName(n))) : undefined, pool = (roles[role] ?? []).filter((n) => !mine || mine.includes(norm(personName(n))));
+  return !pool.length && role === "social" ? poolFor(roles, "account", team) : pool;
+};
 // First match wins, so "ad creatives" is graphic work, not ads, and "shoot a reel for the mood board" is video.
 const RULES: [string, RegExp][] = [
-  ["account", /\b(content calendar|calendar|meeting minutes|follow-?up call|deck|client approval)\b/i],
+  ["account", /\b(meeting minutes|follow-?up call|deck|client approval)\b/i],
+  ["social", /\b(content calendar|calendar|captions?|hashtags?|post (copy|write-?ups?)|(schedule|publish) (the |all )?(posts?|stories)|community management)\b/i],
   ["website", /\b(website|web ?site|product pages?|landing pages?|home ?page|shopify|analytics|clarity|pixel|gtm|tracking|access)\b/i],
   ["video", /\b(reels?|shoots?|videos?|videograph\w*|(re-?)?edit(ing)?|teaser|b-?rolls?|voice ?over|footage|clips?|script)\b/i],
   ["graphic", /\b(creatives?|carousels?|banners?|logos?|design|mood ?boards?|posters?|thumbnails?|graphics?|visuals?|static|illustrat\w*|animat\w*|word ?mark|letterhead|visiting card)\b/i],
@@ -224,15 +233,15 @@ export const reactors = (reactions: { name: string; users?: string[] }[] | undef
   (reactions ?? []).filter((r) => r.name === emoji || r.name.startsWith(`${emoji}::`)).flatMap((r) => r.users ?? []);
 
 const MONTH = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i;
-/** A person's task databases among Notion search results, the current one first: title starts with their first name and mentions "task".
+/** A person's task databases among Notion search results, the current one first: title starts with their first name (either spelling) and mentions "task".
  *  Current = the period that began most recently, going by the first month in the title: in January "Raman Jan-Mar tasks" beats "Haider Dec/Jan Tasks" and
  *  "Raman December Tasks"; a table made early for next quarter waits for its month. No month in the title = last. Ties keep the given order (newest-edited first).
  *  ponytail: years in titles are ignored (one is mislabelled 2026), so a table over a year old can outrank; archive it or add the year then. */
 export const taskDbsFor = (name: string, dbs: { id: string; title: string }[], now = new Date()) => {
-  const first = name.trim().split(/\s+/)[0].toLowerCase();
+  const first = personName(name).toLowerCase();
   if (!first) return [];
   const age = (title: string) => { const m = title.match(MONTH)?.[1].slice(0, 3).toLowerCase(); return m ? (now.getMonth() - "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(m) / 3 + 12) % 12 : 12; };
-  return dbs.filter((d) => d.title.toLowerCase().startsWith(first) && /task/i.test(d.title)).sort((a, b) => age(a.title) - age(b.title)).map((d) => d.id);
+  return dbs.filter((d) => personName(d.title).toLowerCase() === first && /task/i.test(d.title)).sort((a, b) => age(a.title) - age(b.title)).map((d) => d.id);
 };
 /** The one new tasks go into. */
 export const taskDbFor = (name: string, dbs: { id: string; title: string }[], now?: Date): string | undefined => taskDbsFor(name, dbs, now)[0];

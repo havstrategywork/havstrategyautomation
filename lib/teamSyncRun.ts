@@ -9,7 +9,7 @@ import { actionBlocks, actionWork, readActions } from "./actionWork.ts";
 import { pageText } from "./projectNotion.ts";
 import { aiOn, classifyItems, clientTasks, creativeFeedback } from "./aiTasks.ts";
 import {
-  actionItems, clientAsks, parseMomItem, roleFor, fixRole, isStanding, isStatement, sameTask, DEFAULT_ROLES, assignedKey, keyOf, defaultPriority, channelFor, initialStatus, isAck, logDbFor, messageText, norm, parseActionLine, parseTodo, propValue, reactors, slackMomItems, statusKey, taskDbsFor, taskTitle, titleProp, weekKey,
+  actionItems, clientAsks, parseMomItem, roleFor, fixRole, isStanding, isStatement, sameTask, DEFAULT_ROLES, personName, poolFor, assignedKey, keyOf, defaultPriority, channelFor, initialStatus, isAck, logDbFor, messageText, norm, parseActionLine, parseTodo, propValue, reactors, slackMomItems, statusKey, taskDbsFor, taskTitle, titleProp, weekKey,
   type Config, type Project, type Schema, type SimpleBlock,
 } from "./teamSync.ts";
 
@@ -59,6 +59,8 @@ async function allDbs() {
     { results: { id: string; title?: { plain_text: string }[] }[] }).results.map((d) => ({ id: d.id, title: (d.title ?? []).map((t) => t.plain_text).join("").trim() }));
   return dbsCache;
 }
+
+const rolesOf = (cfg: Config): Record<string, string[]> => ({ ...DEFAULT_ROLES, ...cfg.roles });
 
 /** A person's current task database and the one before it: TEAM_SYNC_CONFIG "team" entry by name if there is one, else found in Notion by name. */
 async function dbsOfPerson(cfg: Config, name: string): Promise<string[]> {
@@ -267,14 +269,13 @@ export async function syncSlack(cfg: Config, out: Report, only?: string, deadlin
 
 // ---- 1b. client feedback on the creatives the team shares -> "Client Review" of the task row (graphic designers + video editor) ----
 // The team posts a task's Drive link in the client channel. Client replies in that message's thread, and (AI-checked) their next loose messages, are appended to Client Review.
-const FB_PEOPLE = ["Akash", "Aryan"];
 type FbRow = { id: string; db: string; review: string };
 let fbRows: Map<string, FbRow[]> | undefined;
 /** Drive file/folder id found in a Task Link -> the newest row with that link in each person's database. */
 async function feedbackRows(cfg: Config) {
   if (fbRows) return fbRows;
   fbRows = new Map();
-  for (const who of FB_PEOPLE) {
+  for (const who of new Set([...rolesOf(cfg).graphic, ...rolesOf(cfg).video])) {
     const seenIds = new Set<string>();
     for (const dbId of await dbsOfPerson(cfg, who)) for (let c = "", n = 0; n < 8; n++) { // the current table, then the one before (feedback often comes after the task was finished); newest first, so the first row seen per link is the newest
       const j = (await notionApi(`/databases/${dbId}/query`, "POST", { page_size: 100, sorts: [{ timestamp: "created_time", direction: "descending" }], ...(c && { start_cursor: c }) })) as { results: { id: string; properties: Record<string, any> }[]; has_more: boolean; next_cursor: string };
@@ -386,12 +387,12 @@ export async function baselineMoms(cfg: Config, out: Report) {
   await d.settings.updateOne({ _id: "teamSyncMoms" }, { $set: { seen, updatedAt: new Date() } }, { upsert: true });
 }
 
-const teamNames = async (cfg: Config) => [...new Set([...(cfg.team ?? []).map((m) => m.name.split(/\s+/)[0]), ...(await allDbs()).filter((x) => /tasks?\b/i.test(x.title)).map((x) => x.title.split(/\s+/)[0])])].filter((n) => n.length > 2 && !/^(hav|january|february|march|april|may|june|july|august|september|october|november|december)$/i.test(n)); // a "December 2026 — All Tasks" database is not a person
+const teamNames = async (cfg: Config) => [...new Set([...(cfg.team ?? []).map((m) => m.name.split(/\s+/)[0]), ...(await allDbs()).filter((x) => /tasks?\b/i.test(x.title)).flatMap((x) => [personName(x.title), x.title.split(/\s+/)[0]])])].filter((n) => n.length > 2 && !/^(hav|january|february|march|april|may|june|july|august|september|october|november|december)$/i.test(n)); // a "December 2026 — All Tasks" database is not a person
 
 /** Action-item lines of one meeting (a Notion page or a Slack message, `id`) -> tasks: AI reads them in one call (keyword rules if it is off or fails),
  *  then named assignee > role pool (rotating) > brand owner > unassigned. Handled lines go into `seen`. Returns false if anything failed or time ran out. */
 async function tasksFromLines(cfg: Config, out: Report, p: Project, id: string, lines: string[], seen: Record<string, number>, cur: Record<string, string>, names: string[], deadline: number, note: string, source: string, link?: string) {
-  const roles: Record<string, string[]> = { account: DEFAULT_ROLES.account, ...(cfg.roles ?? DEFAULT_ROLES) };
+  const roles = rolesOf(cfg);
   const ai = lines.length && aiOn() ? await classifyItems(p.name, lines, names, roles).catch((e) => { out.skipped.push(`${p.name} ${source}: AI unavailable (${(e as Error).message}), keyword rules used`); return null; }) : null;
   let clean = true;
   for (const [k, line] of lines.entries()) {
@@ -403,12 +404,12 @@ async function tasksFromLines(cfg: Config, out: Report, p: Project, id: string, 
       const a: { title: string; owners: string[]; due?: string; role?: string } | null = x ? (x.ours ? { title: x.title, owners: x.assignee ? [x.assignee] : [], role: x.role } : null) : parseMomItem(line, names);
       if (!a) { seen[h] = 1; continue; } // the client's action item, not ours
       if (!a.owners.length) { // route by kind of work: graphic -> GDs, ads -> performance team ...; rotates inside a role
-        const role = fixRole(a.role ?? roleFor(a.title), line), mine = p.team?.length ? p.team.map(norm) : undefined, pool = role ? roles[role]?.filter((n) => !mine || mine.includes(norm(n))) : undefined;
-        if (pool?.length) { // a rewording must not rotate to the next person
+        const role = fixRole(a.role ?? roleFor(a.title), line), pool = role ? poolFor(roles, role, p.team) : [];
+        if (pool.length) { // a rewording must not rotate to the next person
           const dbs = await Promise.all(pool.map((n) => dbOfPerson(cfg, n)));
           let dup = false; for (const x of dbs) if (x && await already(x, p, a.title)) { dup = true; break; }
           if (dup) { seen[h] = 1; continue; }
-          const k = `rr:${mine ? p.name + ":" : ""}${role}`, n = +(cur[k] ?? 0); a.owners = [pool[n % pool.length]]; cur[k] = String(n + 1); await setCursor(k, String(n + 1));
+          const k = `rr:${p.team?.length ? p.name + ":" : ""}${role}`, n = +(cur[k] ?? 0); a.owners = [pool[n % pool.length]]; cur[k] = String(n + 1); await setCursor(k, String(n + 1));
         }
         else if (p.owner) a.owners = [p.owner];
       }
@@ -518,7 +519,7 @@ export async function weeklyChecklists(cfg: Config, out: Report) {
 
 // ---- 3. Client feedback pages -> tasks ("Client Feedback" database: one row per brand, weekly child pages with an "Action items" table: Action item | Owner | Due date | Status) ----
 // Owner is usually a team or a role ("Performance Marketing", "Creative Team"), sometimes a name. Names win; otherwise each matched role rotates inside the brand's Team column.
-const FB_ROLES: [string, RegExp][] = [["ads", /performance|\bads?\b|campaign|paid/i], ["website", /website|\bcro\b|develop|\bweb\b/i], ["video", /video|reel|edit/i], ["graphic", /creative|design|graphic/i], ["account", /account/i]];
+const FB_ROLES: [string, RegExp][] = [["ads", /performance|\bads?\b|campaign|paid/i], ["website", /website|\bcro\b|develop|\bweb\b/i], ["video", /video|reel|edit/i], ["graphic", /creative|design|graphic/i], ["social", /social|\bsmm\b/i], ["account", /account|project manage/i]];
 const cellText = (c: { plain_text: string }[]) => c.map((t) => t.plain_text).join("").trim();
 
 /** `dry` only reports what it would create. `days` re-reads pages edited in the last N days (the handled-lines ledger makes that safe); without it a run reads
@@ -530,7 +531,7 @@ export async function syncFeedbackTasks(cfg: Config, out: Report, opts: { dry?: 
   if (!opts.days && !cur[key] && !opts.dry) { await setCursor(key, started); out.skipped.push("Client feedback tasks: starting from now (use ?job=feedback&days=14 to also read existing pages)"); return; }
   const since = opts.days ? new Date(Date.now() - opts.days * 86400_000).toISOString() : cur[key] ?? new Date(Date.now() - 14 * 86400_000).toISOString();
   const d = await db(), seen: Record<string, number> = (await d.settings.findOne({ _id: "teamSyncMoms" }))?.seen ?? {};
-  const projects = await loadProjects(cfg, opts.only), names = await teamNames(cfg), roles = cfg.roles ?? DEFAULT_ROLES;
+  const projects = await loadProjects(cfg, opts.only), names = await teamNames(cfg), roles = rolesOf(cfg);
   const rows = (await notionApi(`/databases/${fbDb.id}/query`, "POST", { page_size: 100 })) as { results: { id: string; properties: Record<string, { type: string; title?: { plain_text: string }[] }> }[] };
   let clean = true;
   for (const row of rows.results) {
@@ -557,7 +558,7 @@ export async function syncFeedbackTasks(cfg: Config, out: Report, opts: { dry?: 
           if (!named.length && !kinds.length && /manage|coordinat|client|communicat|slack/i.test(owner)) kinds.push("account"); // a bare "Manager" / "Coordination" = the managers
           const who = [...named];
           for (const k of new Set(kinds)) {
-            const mine = p.team?.length ? p.team.map(norm) : undefined, pool = (roles[k] ?? DEFAULT_ROLES[k] ?? []).filter((n) => !mine || mine.includes(norm(n)));
+            const pool = poolFor(roles, k, p.team);
             if (!pool.length) { out.unassigned.push(`${p.name} feedback: ${item} (${owner}: nobody on the brand's Team for "${k}")`); continue; }
             const ck = `rr:fb:${p.name}:${k}`, n = +(cur[ck] ?? 0); who.push(pool[n % pool.length]); cur[ck] = String(n + 1); if (!opts.dry) await setCursor(ck, String(n + 1));
           }
@@ -646,7 +647,7 @@ export async function syncCreativeLibrary(cfg: Config, out: Report, deadline = D
   let added = 0, updated = 0, thumbs = 0, other = 0;
   const done = new Set<string>(); // a folder shared by two tasks: the newest task owns the file
   const tables: [string, string][] = []; // each designer's current table, then the one before: finished creatives stay there and still get reviews
-  for (const person of (cfg.roles ?? DEFAULT_ROLES).graphic ?? []) {
+  for (const person of rolesOf(cfg).graphic) {
     const ids = await dbsOfPerson(cfg, person);
     if (!ids.length) out.unassigned.push(`Creative library: no task database found for ${person}`);
     tables.push(...ids.map((id): [string, string] => [person, id]));

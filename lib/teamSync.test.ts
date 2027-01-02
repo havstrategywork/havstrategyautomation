@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types lib/teamSync.test.ts
 import assert from "node:assert/strict";
 import { fromLine, normalizeAi, normalizeAsks } from "./aiTasks.ts";
-import { taskDbsFor, defaultPriority, initialStatus, assignedKey, keyOf, logDbFor, messageText, isAck, parseMomItem, roleFor, fixRole, isStanding, isStatement, sameTask, taskDbFor, reactors, taskTitle, actionItems, slackMomItems, clientAsks, channelFor, memberByName, parseActionLine, parseConfig, parseTodo, propValue, titleProp, weekKey } from "./teamSync.ts";
+import { taskDbsFor, poolFor, DEFAULT_ROLES, defaultPriority, initialStatus, assignedKey, keyOf, logDbFor, messageText, isAck, parseMomItem, roleFor, fixRole, isStanding, isStatement, sameTask, taskDbFor, reactors, taskTitle, actionItems, slackMomItems, clientAsks, channelFor, memberByName, parseActionLine, parseConfig, parseTodo, propValue, titleProp, weekKey } from "./teamSync.ts";
 
 assert.deepEqual(parseTodo("todo: send <@U1> the <https://x.com/a|report> by Friday"), { title: "send the report by Friday", mentions: ["U1"] });
 assert.deepEqual(parseTodo("Action:  fix CRO <@U1> <@U2>"), { title: "fix CRO", mentions: ["U1", "U2"] });
@@ -142,7 +142,13 @@ assert.deepEqual(normalizeAsks({ items: [{ n: 2, task: true, t: "Fix banner text
 assert.equal(normalizeAsks({ items: [{ n: 1, task: true, t: "x" }] }, ["a", "b"]), null);
 assert.equal(fromLine("Develop plan for marketing anniversary giveaway", "Client (owner not stated): Review the deck and provide feedback on typography"), false); // a real mix-up
 for (const [r, t, want] of [["graphic", "Re-edit the teaser reel with a brighter treatment", "video"], ["graphic", "Chase the videographer for all videos", "video"], ["graphic", "Design the reel cover", "graphic"], ["graphic", "Rework the grid", "graphic"], ["ads", "Add 2 video variations", "ads"], ["ads", "Share the next round of ad creatives", "graphic"], [undefined, "Make a reel", undefined]] as const) assert.equal(fixRole(r, t), want, t);
-assert.equal(roleFor("Send the content calendar today"), "account");
+assert.equal(roleFor("Send the content calendar today"), "social");
+assert.equal(roleFor("Hold a follow-up call to walk through the content calendar"), "account");
+const jan = [{ id: "sk", title: "Shubhankar December Tasks" }, { id: "s", title: "Subhi Tasks" }, { id: "at", title: "Atharavan Jan-Mar Tasks" }];
+assert.equal(taskDbFor("Shubhi", jan), "s"); assert.equal(taskDbFor("Subhi", jan), "s"); assert.equal(taskDbFor("Atharvan", jan), "at"); assert.equal(taskDbFor("Shubhankar", jan), "sk");
+assert.deepEqual(poolFor(DEFAULT_ROLES, "graphic", ["Akash", "Subhi"]), ["Akash", "Shubhi"]); // the Team column may use either spelling
+assert.deepEqual(poolFor(DEFAULT_ROLES, "ads", ["Shreya"]), []);
+assert.deepEqual(poolFor(DEFAULT_ROLES, "social", ["Shreya", "Akash"]), ["Shreya"]); // no social person on the brand: its manager
 for (const t of ["The client expressed concerns that the feed appears static", "The focus will be on lifestyle-oriented visuals", "Posting will be planned accordingly once access is available", "Further refinements are required"]) assert.ok(isStatement(t), t);
 for (const t of ["The first batch of six grid posts will be shared with the client", "Send the deck", "Themes to finalise"]) assert.ok(!isStatement(t), t);
 for (const [t, d, want] of [["Maintain the improved creative quality.", "Ongoing", true], ["Ensure that the homepage remains clean.", "During website updates", true], ["Ensure the checkout is fixed", "Immediate", false], ["Keep 10 creatives ready", "2 Jan", false], ["Implement customer reviews", "Upcoming", false]] as const) assert.equal(isStanding(t, d), want, t);

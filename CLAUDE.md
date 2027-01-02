@@ -94,6 +94,7 @@ All worker endpoints are wrapped with `logged()` (`lib/logs.ts`) to record statu
 - `GET /api/report?client=<name>&from=YYYY-MM-DD&to=YYYY-MM-DD` — Outreach metrics (`week`, `previous`, `days[]`, `totals`, `replied[]`, `deals[]`, `loggingGap`) for weekly/monthly PDF reports.
 - `POST /api/run/start {kind}` (`423` = paused, `409` = locked), `POST /api/run/end {runId, ok, note}`, `POST /api/pause {reason}`.
 - `GET/POST /api/mail/threads` — Email agent upsert/read (`mailbox`, `email`, `subject`, `status`, `team?: "bd"|"hr"`).
+- `GET /api/cron/ads-verdicts` (`CRON_SECRET`) — Per-ad verdicts for our live Meta Sales ads (scale / stop / change / leave), no AI. Daily 10:00 IST + Monday full list; `?job=hourly` urgent checks; `?dry=1` previews without saving. All rules and per-brand settings (`RULES`: break-even ROAS, muted campaigns) are in `lib/adVerdict.ts`; run `scripts/ads-backtest.mjs` before changing a threshold. Nothing is posted until `ADS_VERDICTS_LIVE=true`. State: `adVerdicts`.
 - **Public / Webhook Routes (no Bearer `API_KEY`):**
   - `POST /api/onboarding` — Public client intake form (honeypot, 200KB cap, 5/hr per hashed IP).
   - `GET /api/meta/callback`, `GET/POST /api/meta/webhook` — Meta Unified Login OAuth & signature-verified DM bot webhook.

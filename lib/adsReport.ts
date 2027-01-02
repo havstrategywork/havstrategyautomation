@@ -1,6 +1,7 @@
 // Meta Ads daily report -> Slack Block Kit. Pure maths + layout: app/api/cron/ads-report/route.ts fetches the numbers. No AI anywhere;
 // the three insight cards are fixed rules over the same numbers.
 export type Insight = {
+  ad_id?: string; campaign_name?: string; action_values?: { action_type: string; value: string }[];
   ad_name?: string; spend?: string; impressions?: string; reach?: string; frequency?: string;
   inline_link_clicks?: string; clicks?: string; date_start?: string; date_stop?: string; campaign_id?: string; objective?: string; actions?: { action_type: string; value: string }[];
   outbound_clicks_ctr?: { action_type: string; value: string }[]; // Meta's own "Outbound CTR", already a percent
@@ -13,7 +14,7 @@ export type Report = {
   ads: Row[];
 };
 
-const act = (i: Insight | undefined, type: string) => Number(i?.actions?.find((a) => a.action_type === type)?.value ?? 0);
+export const act = (i: Insight | undefined, type: string) => Number(i?.actions?.find((a) => a.action_type === type)?.value ?? 0);
 const toRow = (i: Insight): Row => ({
   name: i.ad_name ?? "(unnamed)", spend: +(i.spend ?? 0), impr: +(i.impressions ?? 0), linkClicks: +(i.inline_link_clicks ?? 0),
   clicks: +(i.clicks ?? 0), lpv: act(i, "landing_page_view"), atc: act(i, "add_to_cart"), chk: act(i, "initiate_checkout"),
