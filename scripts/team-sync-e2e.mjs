@@ -1,6 +1,6 @@
 // End-to-end test of the team sync with a FAKE Slack API and the REAL Notion API.
 //   node --experimental-strip-types --env-file=.env.local scripts/team-sync-e2e.mjs
-// Writes: tasks into Akshit's own December task database, plus two scratch Slack-log databases and one scratch MoM database it creates under
+// Writes: tasks into Akshit's own current task database, plus two scratch Slack-log databases and one scratch MoM database it creates under
 // the "Akshit" page. Everything it creates is archived at the end (even on failure). Cursors use fake channel ids ("CTEST..."), never real ones.
 import { syncSlack, syncMoms, weeklyChecklists, newReport } from "../lib/teamSyncRun.ts";
 import { taskDbFor } from "../lib/teamSync.ts";

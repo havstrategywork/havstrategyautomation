@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types lib/teamSync.test.ts
 import assert from "node:assert/strict";
 import { fromLine, normalizeAi, normalizeAsks } from "./aiTasks.ts";
-import { defaultPriority, initialStatus, assignedKey, keyOf, logDbFor, messageText, isAck, parseMomItem, roleFor, fixRole, isStanding, isStatement, sameTask, taskDbFor, reactors, taskTitle, actionItems, slackMomItems, clientAsks, channelFor, memberByName, parseActionLine, parseConfig, parseTodo, propValue, titleProp, weekKey } from "./teamSync.ts";
+import { taskDbsFor, defaultPriority, initialStatus, assignedKey, keyOf, logDbFor, messageText, isAck, parseMomItem, roleFor, fixRole, isStanding, isStatement, sameTask, taskDbFor, reactors, taskTitle, actionItems, slackMomItems, clientAsks, channelFor, memberByName, parseActionLine, parseConfig, parseTodo, propValue, titleProp, weekKey } from "./teamSync.ts";
 
 assert.deepEqual(parseTodo("todo: send <@U1> the <https://x.com/a|report> by Friday"), { title: "send the report by Friday", mentions: ["U1"] });
 assert.deepEqual(parseTodo("Action:  fix CRO <@U1> <@U2>"), { title: "fix CRO", mentions: ["U1", "U2"] });
@@ -52,17 +52,29 @@ const rx = [{ name: "memo", users: ["U1", "U2"] }, { name: "eyes", users: ["U3"]
 assert.deepEqual(reactors(rx, "memo"), ["U1", "U2", "U4"]);
 assert.deepEqual(reactors(undefined, "memo"), []);
 const dbs = [{ id: "d1", title: "Akshit December 2026 tasks" }, { id: "d2", title: "Akshit November tasks" }, { id: "d3", title: "Raman December Tasks" }, { id: "d4", title: "Akshit notes" }];
-assert.equal(taskDbFor("Akshit Mahajan", dbs), "d1"); // newest first
+assert.equal(taskDbFor("Akshit Mahajan", dbs, new Date(2026, 11, 15)), "d1");
 assert.equal(taskDbFor("raman", dbs), "d3");
 assert.equal(taskDbFor("Nobody", dbs), undefined);
 const dec = new Date(2026, 11, 15);
 const two = [{ id: "n", title: "Raman November Tasks" }, { id: "d", title: "Raman December Tasks" }];
 assert.equal(taskDbFor("Raman", two, dec), "d"); // current month wins even when listed second
 assert.equal(taskDbFor("Raman", [two[0]], dec), "n"); // else any match
+const q = [{ id: "dec", title: "Mayank 2026 December tasks" }, { id: "dj", title: "Mayank Dec/Jan Tasks" }, { id: "q1", title: "Mayank Jan-Mar 2026 tasks" }, { id: "x", title: "Mayank tasks" }]; // "May"ank is not May
+for (const m of [0, 1, 2]) assert.equal(taskDbFor("Mayank", q, new Date(2027, m, 1)), "q1"); // the whole quarter, whatever was edited last
+assert.equal(taskDbFor("Mayank", q, new Date(2027, 3, 2)), "q1"); // April table not made yet: stay on the latest, never back to December
+assert.equal(taskDbFor("Mayank", [...q, { id: "q2", title: "Mayank Apr-Jun tasks" }], new Date(2027, 2, 31)), "q1"); // next quarter's table made early
+assert.equal(taskDbFor("Mayank", [...q, { id: "q2", title: "Mayank Apr-Jun tasks" }], new Date(2027, 3, 1)), "q2");
+assert.equal(taskDbFor("Mayank", q, dec), "dec");
+assert.deepEqual(taskDbsFor("Mayank", q, new Date(2027, 0, 2)), ["q1", "dec", "dj", "x"]); // [1] = the table before, for duplicate checks
 const logs = [{ id: "t", title: "Veda Luxe — Deliverables & Weekly Tracking" }, { id: "l", title: "Veda Luxe Slack Message Log" }, { id: "a", title: "Aureed Client Message Log" }, { id: "v", title: "Lavanaé Slack Message Log" }];
 assert.equal(logDbFor("Veda Luxe", logs), "l"); // not the deliverables tracker
 assert.equal(logDbFor("Lavanae", logs), "v");
 assert.equal(logDbFor("Aureed", logs), "a");
+assert.equal(logDbFor("On Track", [{ id: "x", title: "On Track — Deliverables & Weekly Tracking" }, { id: "o", title: "On Track Slack Message Log" }]), "o"); // the brand's own name contains "track"
+const nepal = [{ id: "N", name: "nepal-on-track-x-havstrategy" }, { id: "S", name: "sensewithin-x-havstrategy" }];
+assert.equal(channelFor({ name: "On Track" }, nepal), "N");
+assert.equal(channelFor({ name: "Track Record" }, nepal), undefined);
+assert.equal(channelFor({ name: "On Track" }, [...nepal, { id: "I", name: "india-on-track-x-havstrategy" }]), undefined); // two candidates: don't guess
 assert.equal(logDbFor("CIDA", logs), undefined);
 const sd = { options: [{ id: "1", name: "To do👀" }, { id: "2", name: "Done" }], groups: [{ name: "Complete", option_ids: ["2"] }, { name: "To-do", option_ids: ["1"] }] };
 assert.equal(initialStatus(sd), "To do👀");

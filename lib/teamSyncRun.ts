@@ -9,7 +9,7 @@ import { actionBlocks, actionWork, readActions } from "./actionWork.ts";
 import { pageText } from "./projectNotion.ts";
 import { aiOn, classifyItems, clientTasks, creativeFeedback } from "./aiTasks.ts";
 import {
-  actionItems, clientAsks, parseMomItem, roleFor, fixRole, isStanding, isStatement, sameTask, DEFAULT_ROLES, assignedKey, keyOf, defaultPriority, channelFor, initialStatus, isAck, logDbFor, messageText, norm, parseActionLine, parseTodo, propValue, reactors, slackMomItems, statusKey, taskDbFor, taskTitle, titleProp, weekKey,
+  actionItems, clientAsks, parseMomItem, roleFor, fixRole, isStanding, isStatement, sameTask, DEFAULT_ROLES, assignedKey, keyOf, defaultPriority, channelFor, initialStatus, isAck, logDbFor, messageText, norm, parseActionLine, parseTodo, propValue, reactors, slackMomItems, statusKey, taskDbsFor, taskTitle, titleProp, weekKey,
   type Config, type Project, type Schema, type SimpleBlock,
 } from "./teamSync.ts";
 
@@ -60,12 +60,21 @@ async function allDbs() {
   return dbsCache;
 }
 
-/** A person's task database: TEAM_SYNC_CONFIG "team" entry by name if there is one, else found in Notion by name. */
-async function dbOfPerson(cfg: Config, name: string): Promise<string | undefined> {
+/** A person's current task database and the one before it: TEAM_SYNC_CONFIG "team" entry by name if there is one, else found in Notion by name. */
+async function dbsOfPerson(cfg: Config, name: string): Promise<string[]> {
   if (testing) name = TEST_ONLY;
   const first = name.trim().split(/\s+/)[0].toLowerCase();
   const hit = cfg.team?.find((m) => m.name.toLowerCase() === first || m.name.toLowerCase() === name.toLowerCase());
-  return hit?.taskDb || taskDbFor(name, await allDbs());
+  return hit?.taskDb ? [hit.taskDb] : taskDbsFor(name, await allDbs()).slice(0, 2);
+}
+/** Where a person's new tasks go. */
+const dbOfPerson = async (cfg: Config, name: string): Promise<string | undefined> => (await dbsOfPerson(cfg, name))[0];
+/** The same person's table before `taskDb` (December's, for Jan-Mar): finished tasks stay there, so duplicate checks must look in it too. */
+async function prevDb(taskDb: string): Promise<string | undefined> {
+  const dbs = await allDbs(), title = dbs.find((d) => d.id === taskDb)?.title;
+  if (!title) return undefined;
+  const mine = taskDbsFor(title, dbs);
+  return mine[mine.indexOf(taskDb) + 1];
 }
 
 /** The projects: every row of the "Project Status" database (minus HS / ALL brands), with config overrides merged in. */
@@ -80,7 +89,8 @@ async function loadProjects(cfg: Config, only?: string, skipped = false): Promis
     if (o?.skip && !skipped) return [];
     const momHref = r.properties["Brand MOM"]?.rich_text?.find((t) => t.href)?.href?.replace(/-/g, "").match(/[0-9a-f]{32}/i)?.[0]; // "Project Status" > Brand MOM links the brand's MoM page
     const research = r.properties["Competitor Research"]?.rich_text?.find((t) => t.href)?.href?.replace(/-/g, "").match(/[0-9a-f]{32}/i)?.[0];
-    return [{ name, projectPage: r.id, research, channel: o?.channel, logDb: o?.logDb ?? logDbFor(name, dbs), momDb: o?.momDb, momPage: o?.momPage ?? momHref, owner: o?.owner, team: (r.properties.Team?.multi_select ?? []).map((x) => x.name).concat(o?.team ?? []).filter(Boolean) }];
+    const logPage = r.properties["Client Slack log"]?.rich_text?.find((t) => t.href)?.href?.replace(/-/g, "").match(/[0-9a-f]{32}/i)?.[0];
+    return [{ name, projectPage: r.id, research, logPage, channel: o?.channel, logDb: o?.logDb ?? logDbFor(name, dbs), momDb: o?.momDb, momPage: o?.momPage ?? momHref, owner: o?.owner, team: (r.properties.Team?.multi_select ?? []).map((x) => x.name).concat(o?.team ?? []).filter(Boolean) }];
   });
 }
 
@@ -94,8 +104,12 @@ async function setCursor(key: string, value: string) {
  *  same project while still open. Property names differ per person's database, so they are looked up, not assumed. */
 const OPEN_DAYS = 14, DONE_DAYS = 3; // a reworded copy counts as the same task while the first is open (two weeks), or for 3 days after it was made even if done
 const recent = new Map<string, Promise<{ title: string; done: boolean; at: string; project?: string }[]>>();
-/** Is a task saying the same thing already in this person's database for this brand? Read once per database per run. */
+/** Is a task saying the same thing already in this person's database (or the one before it) for this brand? Read once per database per run. */
 async function already(taskDb: string, project: Project | undefined, title: string): Promise<boolean> {
+  const prev = await prevDb(taskDb);
+  return (await alreadyIn(taskDb, project, title)) || (!!prev && (await alreadyIn(prev, project, title)));
+}
+async function alreadyIn(taskDb: string, project: Project | undefined, title: string): Promise<boolean> {
   const s = await schemaOf(taskDb), sk = statusKey(s), at = (days: number) => new Date(Date.now() - days * 86400_000).toISOString();
   if (!recent.has(taskDb)) recent.set(taskDb, (async () => {
     const rows: { title: string; done: boolean; at: string; project?: string }[] = [];
@@ -112,7 +126,8 @@ async function already(taskDb: string, project: Project | undefined, title: stri
 export async function addTask(taskDb: string, project: Project | undefined, title: string, extra: { link?: string; source: string; due?: string; anyStatus?: boolean; body?: string; asked?: boolean /* someone explicitly asked for this task (todo: / 📝): never treated as a rewording of another */ }) {
   const s = await schemaOf(taskDb), tp = titleProp(s), sk = statusKey(s), dk = assignedKey(s), pr = defaultPriority(s);
   const byLink = extra.link && s["Slack Message URL"]?.type === "url";
-  if (byLink && await find(taskDb, { property: "Slack Message URL", url: { equals: extra.link } })) return false;
+  if (byLink) for (const d of [taskDb, await prevDb(taskDb)]) // the rescan window crosses a table change: a task finished in the old table must not come back in the new one
+    if (d && (await schemaOf(d))["Slack Message URL"]?.type === "url" && await find(d, { property: "Slack Message URL", url: { equals: extra.link } })) return false;
   // Same title on the same project while still open is the same task even with a different link: the same MoM lives in Notion AND is posted in Slack.
   const dup: unknown[] = [{ property: tp, title: { equals: title } }];
   if (project && s["Project"]?.type === "relation") dup.push({ property: "Project", relation: { contains: project.projectPage } });
@@ -126,6 +141,16 @@ export async function addTask(taskDb: string, project: Project | undefined, titl
   }, extra.body ? paras(extra.body) : undefined); // the note exactly as written in the MoM
   (await recent.get(taskDb))?.push({ title, done: false, at: new Date().toISOString(), project: project?.projectPage }); // two wordings in one run
   return true;
+}
+
+/** The log database inside the brand's "Client Slack log" page (whatever it is titled), created there if the page has none: a new brand's page starts empty. */
+async function logDbIn(p: Project): Promise<string | undefined> {
+  if (!p.logPage) return undefined;
+  const kids = (await notionApi(`/blocks/${p.logPage}/children?page_size=100`, "GET")) as { results: { id: string; type: string }[] };
+  const have = kids.results.find((b) => b.type === "child_database");
+  if (have) return have.id;
+  return ((await notionApi("/databases", "POST", { parent: { type: "page_id", page_id: p.logPage }, title: rt(`${p.name.trim()} Slack Message Log`),
+    properties: { Message: { title: {} }, "Message preview": { rich_text: {} }, Sender: { rich_text: {} }, "Slack message link": { url: {} }, "Date & time": { date: {} } } })) as { id: string }).id;
 }
 
 /** One Slack message into a brand's log database: Message (title or text, whichever the database has), Message preview, Sender, link, date. */
@@ -176,7 +201,8 @@ export async function syncSlack(cfg: Config, out: Report, only?: string, deadlin
     try {
       const ch = channelFor(p, channels);
       if (!ch) { out.skipped.push(`${p.name}: no Slack channel "${p.name}-x-havstrategy"`); continue; }
-      if (!p.logDb) out.skipped.push(`${p.name}: no Slack log database (only 📝 tasks work)`);
+      p.logDb ??= await logDbIn(p);
+      if (!p.logDb) out.skipped.push(`${p.name}: no Slack log database and no "Client Slack log" page linked in Project Status (only 📝 tasks work)`);
       const seen = bf ? cur[`bf:${ch}`] ?? "0" : cur[`slack:${ch}`] ?? String(Date.now() / 1000 - BACKFILL_DAYS * 86400); // first run: BACKFILL_DAYS, never the whole history
       const oldest = bf ? seen : String(Math.min(+seen, Date.now() / 1000 - RESCAN_DAYS * 86400));
 
@@ -249,10 +275,8 @@ async function feedbackRows(cfg: Config) {
   if (fbRows) return fbRows;
   fbRows = new Map();
   for (const who of FB_PEOPLE) {
-    const dbId = await dbOfPerson(cfg, who);
-    if (!dbId) continue;
     const seenIds = new Set<string>();
-    for (let c = "", n = 0; n < 8; n++) { // newest first, so the first row seen per link is the newest
+    for (const dbId of await dbsOfPerson(cfg, who)) for (let c = "", n = 0; n < 8; n++) { // the current table, then the one before (feedback often comes after the task was finished); newest first, so the first row seen per link is the newest
       const j = (await notionApi(`/databases/${dbId}/query`, "POST", { page_size: 100, sorts: [{ timestamp: "created_time", direction: "descending" }], ...(c && { start_cursor: c }) })) as { results: { id: string; properties: Record<string, any> }[]; has_more: boolean; next_cursor: string };
       for (const r of j.results) {
         const id = (r.properties["Task Link"]?.url as string | null)?.match(/[-\w]{25,}/)?.[0];
@@ -621,9 +645,13 @@ export async function syncCreativeLibrary(cfg: Config, out: Report, deadline = D
   };
   let added = 0, updated = 0, thumbs = 0, other = 0;
   const done = new Set<string>(); // a folder shared by two tasks: the newest task owns the file
+  const tables: [string, string][] = []; // each designer's current table, then the one before: finished creatives stay there and still get reviews
   for (const person of (cfg.roles ?? DEFAULT_ROLES).graphic ?? []) {
-    const taskDb = await dbOfPerson(cfg, person);
-    if (!taskDb) { out.unassigned.push(`Creative library: no task database found for ${person}`); continue; }
+    const ids = await dbsOfPerson(cfg, person);
+    if (!ids.length) out.unassigned.push(`Creative library: no task database found for ${person}`);
+    tables.push(...ids.map((id): [string, string] => [person, id]));
+  }
+  for (const [person, taskDb] of tables) {
     const s = await schemaOf(taskDb), sk = statusKey(s), tl = keyOf(s, "Task Link"); if (!tl) continue;
     const rows = (await query(taskDb, { property: tl, url: { is_not_empty: true } })).sort((a, b) => b.created_time.localeCompare(a.created_time));
     const links = [...new Set(rows.map((r) => r.properties[tl].url as string).filter((l) => driveId(l)))]; // list the folders 8 at a time: sequentially it took ~45s of the 60s

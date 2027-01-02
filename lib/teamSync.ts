@@ -4,7 +4,7 @@
 // Pure functions only (no network) so lib/teamSync.test.ts can run them; the I/O lives in lib/teamSyncRun.ts.
 
 export type Member = { name: string; slackId: string; taskDb: string };
-export type Project = { name: string; channel?: string /* only if the Slack channel isn't "<name>-x-havstrategy" */; projectPage: string; logDb?: string; momDb?: string; momPage?: string /* the brand's "<Brand> MoM" page, found via Project Status "Brand MOM" */; research?: string /* the brand's "<Brand> Competitor Research" page, found via Project Status "Competitor Research" */; owner?: string /* team member who gets this brand's HavStrategy-side MoM items; set in TEAM_SYNC_CONFIG */; team?: string[] /* first names working on this brand: role-routed tasks go ONLY to these people; unset = everyone in the role */ };
+export type Project = { name: string; channel?: string /* only if the Slack channel isn't "<name>-x-havstrategy" */; projectPage: string; logDb?: string; logPage?: string /* the page linked in Project Status "Client Slack log"; the log database lives in it */; momDb?: string; momPage?: string /* the brand's "<Brand> MoM" page, found via Project Status "Brand MOM" */; research?: string /* the brand's "<Brand> Competitor Research" page, found via Project Status "Competitor Research" */; owner?: string /* team member who gets this brand's HavStrategy-side MoM items; set in TEAM_SYNC_CONFIG */; team?: string[] /* first names working on this brand: role-routed tasks go ONLY to these people; unset = everyone in the role */ };
 /** TEAM_SYNC_CONFIG "projects" entries only OVERRIDE what is auto-found (Project Status rows, "<name>-x-havstrategy" channels, "<name> ... Log" databases). */
 export type Override = Partial<Project> & { name: string; skip?: boolean /* leave this project out entirely */ };
 export type Config = { team?: Member[] /* optional: people are found by name in Notion when absent */; projects: Override[]; weeklyChecklist?: string[]; roles?: Record<string, string[]> /* overrides DEFAULT_ROLES */ };
@@ -206,9 +206,15 @@ export const memberByName = (team: Member[], name?: string) => name ? team.find(
 
 const SUFFIX = "-x-havstrategy"; // same convention as client-alerts/ack_bot.py
 export const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, ""); // "Lavanaé" = lavanae, "Sense Within" = sense-with-in
-/** The Slack channel id for a project: its explicit `channel`, else the "<name>-x-havstrategy" channel. If several match, the one the bot is in wins. */
-export const channelFor = (p: Override, channels: { id: string; name: string; is_member?: boolean }[]) =>
-  p.channel ?? channels.filter((c) => c.name.endsWith(SUFFIX) && norm(c.name.slice(0, -SUFFIX.length)) === norm(p.name)).sort((a, b) => +!!b.is_member - +!!a.is_member)[0]?.id;
+/** The Slack channel id for a project: its explicit `channel`, else the "<name>-x-havstrategy" channel. If several match, the one the bot is in wins.
+ *  No exact match: the one channel with extra words in front ("nepal-on-track-x-havstrategy" for On Track). */
+export const channelFor = (p: Override, channels: { id: string; name: string; is_member?: boolean }[]) => {
+  if (p.channel) return p.channel;
+  const base = channels.filter((c) => c.name.endsWith(SUFFIX)).map((c) => ({ ...c, words: c.name.slice(0, -SUFFIX.length).split("-") }));
+  const exact = base.filter((c) => norm(c.words.join("")) === norm(p.name)).sort((a, b) => +!!b.is_member - +!!a.is_member)[0];
+  const longer = exact ? [] : base.filter((c) => c.words.some((_, i) => i > 0 && norm(c.words.slice(i).join("")) === norm(p.name)));
+  return (exact ?? (longer.length === 1 ? longer[0] : undefined))?.id;
+};
 
 /** The task title for a message: its todo:/action: text if it has that prefix, else the cleaned message. */
 export const taskTitle = (text: string) => parseTodo(text)?.title ?? cleanText(text);
@@ -217,15 +223,19 @@ export const taskTitle = (text: string) => parseTodo(text)?.title ?? cleanText(t
 export const reactors = (reactions: { name: string; users?: string[] }[] | undefined, emoji: string) =>
   (reactions ?? []).filter((r) => r.name === emoji || r.name.startsWith(`${emoji}::`)).flatMap((r) => r.users ?? []);
 
-/** The person's own task database among Notion search results: title starts with their first name and mentions "task"
- *  ("Akshit December 2026 tasks"). Prefers the one naming the current month ("Raman December Tasks" over "Raman November Tasks"). */
-export const taskDbFor = (name: string, dbs: { id: string; title: string }[], now = new Date()) => {
+const MONTH = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i;
+/** A person's task databases among Notion search results, the current one first: title starts with their first name and mentions "task".
+ *  Current = the period that began most recently, going by the first month in the title: in January "Raman Jan-Mar tasks" beats "Haider Dec/Jan Tasks" and
+ *  "Raman December Tasks"; a table made early for next quarter waits for its month. No month in the title = last. Ties keep the given order (newest-edited first).
+ *  ponytail: years in titles are ignored (one is mislabelled 2026), so a table over a year old can outrank; archive it or add the year then. */
+export const taskDbsFor = (name: string, dbs: { id: string; title: string }[], now = new Date()) => {
   const first = name.trim().split(/\s+/)[0].toLowerCase();
-  if (!first) return undefined;
-  const mine = dbs.filter((d) => d.title.toLowerCase().startsWith(first) && /task/i.test(d.title));
-  const month = now.toLocaleString("en-US", { month: "long" }).toLowerCase();
-  return (mine.find((d) => d.title.toLowerCase().includes(month)) ?? mine[0])?.id;
+  if (!first) return [];
+  const age = (title: string) => { const m = title.match(MONTH)?.[1].slice(0, 3).toLowerCase(); return m ? (now.getMonth() - "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(m) / 3 + 12) % 12 : 12; };
+  return dbs.filter((d) => d.title.toLowerCase().startsWith(first) && /task/i.test(d.title)).sort((a, b) => age(a.title) - age(b.title)).map((d) => d.id);
 };
+/** The one new tasks go into. */
+export const taskDbFor = (name: string, dbs: { id: string; title: string }[], now?: Date): string | undefined => taskDbsFor(name, dbs, now)[0];
 
 /** A message's text for the log: its own text, else the names of the files it shares ("" if neither). */
 export const messageText = (m: { text?: string; files?: { name?: string }[] }) =>
@@ -241,4 +251,4 @@ export const isAck = (text: string) => {
 
 /** The log database for a brand: title has the brand name and "log" ("Veda Luxe Slack Message Log", "Aureed Client Message Log"). */
 export const logDbFor = (brand: string, dbs: { id: string; title: string }[]) =>
-  dbs.find((d) => norm(d.title).includes(norm(brand)) && /log/i.test(d.title) && !/deliver|feedback|track/i.test(d.title))?.id;
+  dbs.find((d) => norm(d.title).includes(norm(brand)) && /log/i.test(d.title) && !/deliver|feedback|track(ing|er)/i.test(d.title))?.id;
